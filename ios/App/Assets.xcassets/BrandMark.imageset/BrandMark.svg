@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <title>iBorcuha iB monogram</title>
+  <desc>Original geometric lettering authored for iBorcuha. Editable vector source for the in-app mark and AppIcon. The icon uses white iB on graphite #15171C with the separated i dot in fight red #EF494D.</desc>
+  <path id="dot" d="M25 14 L41 14 L37 27 L21 27 Z" fill="#ffffff"/>
+  <path id="stem" d="M19 33 L35 33 L20 86 L4 86 Z" fill="#ffffff"/>
+  <path id="letter" d="M47 14 L84 14 L96 25 L90 44 L81 50 L88 58 L82 76 L68 86 L27 86 Z M57 28 L53 42 L71 42 L76 38 L78 31 L74 28 Z M49 55 L45 71 L65 71 L71 67 L73 60 L69 55 Z" fill="#ffffff" fill-rule="evenodd"/>
+</svg>

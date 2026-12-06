@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru" data-action="reset-password">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iBorcuha · Сброс пароля</title>
+  <link rel="stylesheet" href="/admin/ui.css">
+  <script src="/account-action.js" defer></script>
+</head>
+<body>
+  <main>
+    <section class="card narrow">
+      <h1>Новый пароль</h1>
+      <p id="status" role="status"></p>
+      <form hidden>
+        <label>Не менее 10 символов
+          <input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required>
+        </label>
+        <button type="submit">Сохранить пароль</button>
+      </form>
+      <p><a id="open-app" class="button secondary" hidden>Открыть в iBorcuha</a></p>
+      <noscript>Включите JavaScript или откройте ссылку в приложении iBorcuha.</noscript>
+    </section>
+  </main>
+</body>
+</html>

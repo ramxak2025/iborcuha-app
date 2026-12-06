@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iBorcuha · Панель владельца</title>
+  <link rel="stylesheet" href="/admin/ui.css">
+  <script src="/admin/ui.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <strong class="brand">iBorcuha<span></span></strong>
+    <span>Панель владельца</span>
+    <button id="logout" type="button" class="secondary" hidden>Выйти</button>
+  </header>
+  <main>
+    <p id="status" role="status">Проверяем сеанс…</p>
+    <section id="login" class="card narrow" hidden>
+      <h1>Вход владельца</h1>
+      <form id="login-form">
+        <label>Электронная почта <input required name="email" type="email" autocomplete="username"></label>
+        <label>Пароль <input required name="password" type="password" autocomplete="current-password"></label>
+        <button type="submit">Войти</button>
+      </form>
+    </section>
+    <section id="dashboard" hidden>
+      <h1>Обзор</h1>
+      <dl id="summary" class="stats"></dl>
+      <section class="card">
+        <h2>Пользователи</h2>
+        <form id="search-form" class="search">
+          <label for="search">Поиск по имени или почте</label>
+          <div class="row"><input id="search" type="search" maxlength="120"><button>Найти</button></div>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Имя</th><th>Почта</th><th>Роль</th><th>Статус</th><th>Действие</th></tr></thead>
+            <tbody id="users"></tbody>
+          </table>
+        </div>
+        <nav class="pagination" aria-label="Страницы пользователей">
+          <button type="button" class="secondary" id="users-prev">Назад</button>
+          <span id="users-page"></span>
+          <button type="button" class="secondary" id="users-next">Далее</button>
+        </nav>
+      </section>
+      <section class="card">
+        <h2>Клубы</h2>
+        <form id="club-create" class="club-form">
+          <label>Название <input required name="name" maxlength="160"></label>
+          <label>Город <input required name="city" maxlength="160"></label>
+          <button type="submit">Добавить клуб</button>
+        </form>
+        <div id="clubs" class="club-list"></div>
+        <nav class="pagination" aria-label="Страницы клубов">
+          <button type="button" class="secondary" id="clubs-prev">Назад</button>
+          <span id="clubs-page"></span>
+          <button type="button" class="secondary" id="clubs-next">Далее</button>
+        </nav>
+      </section>
+      <section class="card">
+        <h2>Журнал действий</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Время</th><th>Владелец</th><th>Действие</th><th>Аккаунт</th><th>Клуб</th></tr></thead>
+            <tbody id="audit"></tbody>
+          </table>
+        </div>
+        <nav class="pagination" aria-label="Страницы журнала">
+          <button type="button" class="secondary" id="audit-prev">Назад</button>
+          <span id="audit-page"></span>
+          <button type="button" class="secondary" id="audit-next">Далее</button>
+        </nav>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

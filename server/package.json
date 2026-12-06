@@ -1,0 +1,31 @@
+{
+  "name": "iborcuha-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/src/main.js",
+    "worker": "node dist/src/worker.js",
+    "migrate": "node dist/src/cli.js migrate",
+    "grant-admin": "node dist/src/cli.js grant-admin",
+    "test": "npm run build && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/rate-limit": "^11.3.0",
+    "fastify": "^5.12.8",
+    "nodemailer": "^10.6.3",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "typescript": "5.9.3"
+  }
+}

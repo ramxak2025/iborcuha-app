@@ -1,0 +1,53 @@
+# Сборка iOS
+
+iBorcuha рассчитан на iPhone с iOS 18 и новее. Используйте Xcode со Swift 6 и установленным iOS SDK. Проект генерируется XcodeGen. Для обычной установки XcodeGen через Homebrew достаточно `brew install xcodegen`.
+
+~~~sh
+xcodegen generate --spec ios/project.yml
+~~~
+
+Debug подключается к локальному API на порту 3100. Release использует `https://62.217.182.252/api/v1`. При необходимости переопределите адрес в игнорируемом файле `ios/Configuration/Local.xcconfig`. Синтаксис URL в xcconfig показан в [документации нативного API](NATIVE_API.md).
+
+## Подпись симулятора
+
+Для работы с Keychain у приложения должен быть `application-identifier`. Команда ниже собирает симуляторный пакет с локальной ad-hoc подписью. Префикс `CI00000000` используется только для этой сборки и не требует учётной записи Apple.
+
+~~~sh
+xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
+  -configuration Debug -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath ios/DerivedData/ci CODE_SIGN_STYLE=Manual \
+  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=CI00000000 build
+~~~
+
+Проверки CI подтверждают наличие ad-hoc подписи, симуляторного `application-identifier` и упакованного `PrivacyInfo.xcprivacy`. Для интерактивного запуска выберите iPhone Simulator в Xcode. Используйте отдельный симулятор для разных префиксов подписи: Keychain разделяет данные по идентификатору приложения.
+
+## Архив для устройства
+
+Войдите в Xcode под аккаунтом команды, которой принадлежит явный App ID `ru.iborcuha.app`. Включите Push Notifications для App ID. Проект подключает `Configuration/Push.entitlements` для сборок под физическое устройство. Задайте `APPLE_TEAM_ID` для команды ниже. Если `DEVELOPMENT_TEAM` уже указан в игнорируемом `Local.xcconfig`, опустите одноимённый аргумент.
+
+~~~sh
+xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -archivePath "$PWD/ios/DerivedData/iBorcuha.xcarchive" \
+  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+  -allowProvisioningUpdates archive
+~~~
+
+Debug и Release используют entitlement `development` и передают серверу окружение `sandbox`. Для распространения используйте конфигурацию `Distribution` с профилем, содержащим `aps-environment = production`. После экспорта проверьте, что `aps-environment` в подписи совпадает с `BorcuhaAPNSEnvironment` в `Info.plist`. Оба значения берутся из `BORCUHA_APS_ENTITLEMENT` при сборке. Повторная подпись при экспорте меняет entitlements подписи. Используйте архив соответствующей конфигурации, чтобы сохранить согласованность. [Apple APS Environment Entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/aps-environment)
+
+Для разработки с wildcard-профилем сгенерируйте проект командой `xcodegen generate --spec ios/project-no-push.yml`, затем выполните команду архива Release выше. Если профиль уже доступен локально, опустите `-allowProvisioningUpdates`. В такой сборке приложение отображает статус о том, что push не подключены. Чтобы вернуться к сборке с push, сгенерируйте проект из `ios/project.yml`. Установка на физическое устройство или распространение требуют подходящего профиля и отдельного процесса экспорта.
+
+## Проверка сборки
+
+Финальные пакеты от 6 декабря 2026 года собраны Xcode 26.6 (17F113) из одного снимка исходников с профилем проекта `project-no-push.yml`. Они находятся в локальном каталоге `artifacts/`, который исключён из Git.
+
+- `iBorcuha-Release-NoPush.xcarchive.zip` содержит Release-архив для arm64 с подписью Apple Development и сохранённым профилем `iOS Team Provisioning Profile: *`. Проверены подпись, идентификатор `ru.iborcuha.app`, минимальная версия iOS 18.0, HTTPS-адрес API, встроенный манифест и совпадение UUID бинарного файла с dSYM. Архив собран без `aps-environment`.
+- `iBorcuha-SignedSimulator.app` содержит Debug для iOS Simulator с ad-hoc подписью и идентификатором приложения для Keychain. Использует локальный API `http://localhost:3100/api/v1`.
+
+SHA-256 архива `d88cea0b1f550a2839a95ee46510c89d93447529a4f0bfd84179960ec6e8fff5`. После изменения обработки календарных дат 12 тестов Core прошли в Debug с часовым поясом Лос-Анджелеса и 12 в Release с часовым поясом Москвы.
+
+Архив с push остановился на автоматическом провижининге. Xcode сообщил `No Accounts: Add a new account in Accounts settings`, а доступный `iOS Team Provisioning Profile: *` не содержит capability Push Notifications и entitlement `aps-environment`. Для реальной доставки нужны вход в Xcode под командой разработчика, профиль для явного App ID с push и действующий серверный ключ APNs. Экспорт, установка на устройство и загрузка в App Store Connect не выполнялись.
+
+## Privacy manifest
+
+Приложение хранит выбор роли в своём `UserDefaults` и декларирует причину `CA92.1`. Манифест указывает отсутствие рекламного трекинга. Он не заменяет проверку категорий данных приложения, политики конфиденциальности и сведений App Store Connect перед распространением. [Причины использования API](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype) · [Ключи трекинга](https://developer.apple.com/documentation/technotes/tn3182-adding-privacy-tracking-keys-to-your-privacy-manifest)

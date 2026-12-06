@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru" data-action="verify">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iBorcuha · Подтверждение почты</title>
+  <link rel="stylesheet" href="/admin/ui.css">
+  <script src="/account-action.js" defer></script>
+</head>
+<body>
+  <main>
+    <section class="card narrow">
+      <h1>Подтверждение почты</h1>
+      <p id="status" role="status"></p>
+      <p><a id="open-app" class="button" hidden>Открыть в iBorcuha</a></p>
+      <form hidden>
+        <label>Пароль, указанный при регистрации
+          <input type="password" name="password" maxlength="128" autocomplete="current-password" required>
+        </label>
+        <button type="submit" class="secondary">Подтвердить почту</button>
+      </form>
+      <noscript>Включите JavaScript или откройте ссылку в приложении iBorcuha.</noscript>
+    </section>
+  </main>
+</body>
+</html>

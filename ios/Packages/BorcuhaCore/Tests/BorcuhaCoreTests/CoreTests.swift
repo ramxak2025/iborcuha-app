@@ -1,0 +1,376 @@
+import Foundation
+import os
+import Testing
+import BorcuhaCore
+
+@Suite
+struct FormattingTests {
+    @Test
+    func dateOnlyAndTimestamps() throws {
+        let response = """
+        {"id":"p","kind":"weight","value":"75.50","occurredOn":"2026-12-05",
+         "note":"","createdAt":"2026-12-05T00:00:00.000Z","extra":true}
+        """
+        let entry = try JSONDecoder().decode(ProgressEntry.self, from: Data(response.utf8))
+        #expect(entry.occurredOn == "2026-12-05")
+        #expect(entry.sport == nil)
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+        let losAngeles = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let moscow = try #require(TimeZone(identifier: "Europe/Moscow"))
+        let date = try #require(APIDate.parse(entry.occurredOn, timeZone: utc))
+        #expect(date == APIDate.parse(entry.createdAt))
+        #expect(APIDate.parse(entry.createdAt, timeZone: losAngeles) == date)
+        #expect(APIDate.parse("2026-12-05T03:00:00+03:00", timeZone: moscow) == date)
+        #expect(APIDate.parse(APIDate.timestamp(date)) == date)
+        #expect(APIDate.dateOnly(date, timeZone: losAngeles) == "2026-12-04")
+        for timeZone in [losAngeles, moscow] {
+            let localDate = try #require(APIDate.parse("2026-12-06", timeZone: timeZone))
+            #expect(APIDate.dateOnly(localDate, timeZone: timeZone) == "2026-12-06")
+        }
+        #expect(APIDate.parse("2026-02-30", timeZone: moscow) == nil)
+        #expect(APIDate.parse("not a date") == nil)
+    }
+
+    @Test
+    func moneyUsesExactMinorUnits() {
+        #expect(Money.minorUnits(from: " 1234,09 ") == 123409)
+        #expect(Money.minorUnits(from: "3.01", locale: Locale(identifier: "en_US")) == 301)
+        #expect(Money.minorUnits(from: "10,001") == nil)
+        #expect(Money.minorUnits(from: "12abc") == nil)
+        #expect(Money.minorUnits(from: "99999999999999999999999999999999999999999999999999") == nil)
+        #expect(Money.formatted(109, currency: "USD", locale: Locale(identifier: "en_US")) == "$1.09")
+    }
+}
+
+@Suite
+struct ClientTests {
+    @Test
+    func pendingAttemptsAreRestoredReplacedAndUsedForResend() async throws {
+        let url = try #require(URL(string: "https://example.test/api/v1"))
+        let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
+        let registrationStore = MemoryTokenStore()
+        let tokens = MemoryTokenStore()
+        let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: tokens, registrationStore: registrationStore)
+        let first = try await client.register(email: "Athlete@Example.com", password: "password01", name: "Атлет")
+        #expect(first.registrationAttempt == "attempt-1")
+        #expect(tokens.read() == nil)
+        let relaunched = BorcuhaClient(baseURL: url, transport: transport, tokenStore: tokens, registrationStore: registrationStore)
+        let pending = try await relaunched.pendingRegistration()
+        #expect(pending == PendingRegistration(email: "athlete@example.com", registrationAttempt: "attempt-1"))
+        let second = try await relaunched.register(email: "coach@example.com", password: "password02", name: "Тренер")
+        let replaced = try await relaunched.pendingRegistration()
+        #expect(replaced == PendingRegistration(email: "coach@example.com", registrationAttempt: "attempt-2"))
+        try await relaunched.resendVerification(email: second.email, registrationAttempt: second.registrationAttempt)
+        try await relaunched.resendVerification(email: "unrelated@example.com")
+        #expect(await transport.resendBodies == [
+            ["email": "coach@example.com", "registrationAttempt": "attempt-2"],
+            ["email": "unrelated@example.com"],
+        ])
+    }
+
+    @Test
+    func loginAndVerificationClearOnlyMatchingPendingEmail() async throws {
+        let url = try #require(URL(string: "https://example.test/api/v1"))
+        let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
+        let tokens = MemoryTokenStore()
+        let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: tokens, registrationStore: MemoryTokenStore())
+        _ = try await client.register(email: "coach@example.com", password: "password02", name: "Тренер")
+        _ = try await client.login(email: "athlete@example.com", password: "password01")
+        try await client.verify(token: "athlete@example.com")
+        let unrelated = try await client.pendingRegistration()
+        #expect(unrelated?.email == "coach@example.com")
+        try await client.verify(token: "COACH@example.com")
+        let afterVerification = try await client.pendingRegistration()
+        #expect(afterVerification == nil)
+        #expect(tokens.read() == "refresh-1")
+        #expect(await transport.verifyBodies == [
+            ["token": "athlete@example.com", "registrationAttempt": "attempt-1"],
+            ["token": "COACH@example.com", "registrationAttempt": "attempt-1"],
+        ])
+        _ = try await client.register(email: "coach@example.com", password: "password02", name: "Тренер")
+        _ = try await client.login(email: "coach@example.com", password: "password02")
+        let afterLogin = try await client.pendingRegistration()
+        #expect(afterLogin == nil)
+        #expect(tokens.read() == "refresh-3")
+    }
+
+    @Test
+    func verificationSendsOnlyExplicitPasswordAndKeepsPendingProofOnFailure() async throws {
+        let url = try #require(URL(string: "https://example.test/api/v1"))
+        let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
+        let tokens = MemoryTokenStore()
+        let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: tokens, registrationStore: MemoryTokenStore())
+        await #expect(throws: BorcuhaError.server(
+            status: 428, code: "VERIFICATION_PROOF_REQUIRED", message: "Введите пароль регистрации."
+        )) {
+            try await client.verify(token: "proof-required")
+        }
+        try await client.verify(token: "athlete@example.com", password: "example password ")
+        _ = try await client.register(email: "coach@example.com", password: "password01", name: "Тренер")
+        await #expect(throws: BorcuhaError.server(
+            status: 403, code: "VERIFICATION_ATTEMPT_MISMATCH", message: "Введите пароль регистрации."
+        )) {
+            try await client.verify(token: "wrong-attempt")
+        }
+        let pending = try await client.pendingRegistration()
+        #expect(pending?.registrationAttempt == "attempt-1")
+        try await client.verify(token: "coach@example.com", password: "explicit password")
+        #expect(await transport.verifyBodies == [
+            ["token": "proof-required"],
+            ["token": "athlete@example.com", "password": "example password "],
+            ["token": "wrong-attempt", "registrationAttempt": "attempt-1"],
+            ["token": "coach@example.com", "registrationAttempt": "attempt-1", "password": "explicit password"],
+        ])
+        #expect(tokens.read() == nil)
+    }
+
+    @Test
+    func multipleUnauthorizedRequestsRotateOnce() async throws {
+        let (client, transport, store) = try makeClient(staleRequests: 2)
+        _ = try await client.login(email: "athlete@example.com", password: "password01")
+        async let first = client.currentAccount()
+        async let second = client.currentAccount()
+        let accounts = try await [first, second]
+        #expect(accounts.map(\.name) == ["Атлет", "Атлет"])
+        #expect(await transport.refreshCount == 1)
+        #expect(store.read() == "refresh-2")
+    }
+
+    @Test
+    func failedRefreshClearsLocalCredentials() async throws {
+        let (client, transport, store) = try makeClient(rejectRefresh: true)
+        _ = try await client.login(email: "athlete@example.com", password: "password01")
+        await #expect(throws: BorcuhaError.unauthenticated) { try await client.currentAccount() }
+        #expect(store.read() == nil)
+        let restored = try await client.restoreSession()
+        #expect(restored == nil)
+        #expect(await transport.refreshCount == 1)
+    }
+
+    @Test
+    func logoutRevokesSessionAndPreventsLateRefreshFromRestoringIt() async throws {
+        let (client, transport, store) = try makeClient(holdRefresh: true)
+        _ = try await client.login(email: "athlete@example.com", password: "password01")
+        let currentAccount = Task { try await client.currentAccount() }
+        await transport.waitForRefresh()
+        try await client.logout()
+        #expect(store.read() == nil)
+        await transport.releaseRefresh()
+        await #expect(throws: BorcuhaError.sessionChanged) { try await currentAccount.value }
+        #expect(store.read() == nil)
+        #expect(await transport.revokedToken == "refresh-1")
+    }
+
+    @Test
+    func aNewLoginCannotBeOverwrittenByAnEarlierRefresh() async throws {
+        let (client, transport, store) = try makeClient(holdRefresh: true)
+        _ = try await client.login(email: "athlete@example.com", password: "password01")
+        let pendingAccount = Task { try await client.currentAccount() }
+        await transport.waitForRefresh()
+        let newAccount = try await client.login(email: "coach@example.com", password: "password02")
+        await transport.releaseRefresh()
+        await #expect(throws: BorcuhaError.sessionChanged) { try await pendingAccount.value }
+        let restored = try await client.restoreSession()
+        #expect(restored?.email == newAccount.email)
+        #expect(newAccount.email == "coach@example.com")
+        #expect(store.read() == "refresh-3")
+    }
+
+    @Test
+    func serverErrorRetainsActionableCodeAndMessage() async throws {
+        let (client, _, store) = try makeClient(rejectLogin: true)
+        await #expect(throws: BorcuhaError.server(
+            status: 403, code: "EMAIL_UNVERIFIED", message: "Подтвердите почту."
+        )) {
+            try await client.login(email: "athlete@example.com", password: "password01")
+        }
+        #expect(store.read() == nil)
+    }
+
+    @Test
+    func refreshRetryPreservesFinanceIdempotencyKey() async throws {
+        let (client, transport, _) = try makeClient()
+        _ = try await client.login(email: "athlete@example.com", password: "password01")
+        let key = UUID()
+        let payment = try await client.createPayment(
+            PaymentCreate(membershipId: "membership", amountMinor: 1200, paidAt: "2026-12-06T12:00:00Z", note: ""),
+            idempotencyKey: key
+        )
+        #expect(payment.amountMinor == 1200)
+        #expect(await transport.paymentKeys == [key.uuidString, key.uuidString])
+    }
+
+    @Test
+    func cleartextConfigurationIsRestrictedToDebugLoopback() throws {
+        let loopback = try #require(URL(string: "http://localhost:3100/api/v1"))
+        let ipv6 = try #require(URL(string: "http://[::1]:3100/api/v1"))
+        let remote = try #require(URL(string: "http://localhost.example.com:3100/api/v1"))
+        let misleading = try #require(URL(string: "http://infra@localhost:3100/api/v1"))
+        #if DEBUG
+        #expect(BorcuhaClient.isSupportedBaseURL(loopback))
+        #expect(BorcuhaClient.isSupportedBaseURL(ipv6))
+        #else
+        #expect(!BorcuhaClient.isSupportedBaseURL(loopback))
+        #expect(!BorcuhaClient.isSupportedBaseURL(ipv6))
+        #endif
+        #expect(!BorcuhaClient.isSupportedBaseURL(remote))
+        #expect(!BorcuhaClient.isSupportedBaseURL(misleading))
+    }
+
+    private func makeClient(
+        staleRequests: Int = 1,
+        rejectRefresh: Bool = false,
+        rejectLogin: Bool = false,
+        holdRefresh: Bool = false
+    ) throws -> (BorcuhaClient, MockTransport, MemoryTokenStore) {
+        let url = try #require(URL(string: "https://example.test/api/v1"))
+        let transport = MockTransport(
+            staleRequests: staleRequests, rejectRefresh: rejectRefresh, rejectLogin: rejectLogin, holdRefresh: holdRefresh
+        )
+        let store = MemoryTokenStore()
+        return (BorcuhaClient(baseURL: url, transport: transport, tokenStore: store), transport, store)
+    }
+}
+
+private final class MemoryTokenStore: RefreshTokenStore {
+    private let storage = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+    func read() -> String? { storage.withLock { $0 } }
+    func save(_ token: String) { storage.withLock { $0 = token } }
+    func clear() { storage.withLock { $0 = nil } }
+}
+
+private actor MockTransport: BorcuhaTransport {
+    private let staleRequests: Int
+    private let rejectRefresh: Bool
+    private let rejectLogin: Bool
+    private let holdRefresh: Bool
+    private var staleCount = 0
+    private var staleWaiters: [CheckedContinuation<Void, Never>] = []
+    private var refreshWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+    private(set) var refreshCount = 0
+    private(set) var revokedToken: String?
+    private(set) var paymentKeys: [String?] = []
+    private(set) var resendBodies: [[String: String]] = []
+    private(set) var verifyBodies: [[String: String]] = []
+    private var registrationCount = 0
+
+    init(staleRequests: Int, rejectRefresh: Bool, rejectLogin: Bool, holdRefresh: Bool) {
+        self.staleRequests = staleRequests
+        self.rejectRefresh = rejectRefresh
+        self.rejectLogin = rejectLogin
+        self.holdRefresh = holdRefresh
+    }
+
+    func waitForRefresh() async {
+        guard refreshCount == 0 else { return }
+        await withCheckedContinuation { refreshWaiter = $0 }
+    }
+
+    func releaseRefresh() {
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        switch url.path {
+        case "/api/v1/auth/register":
+            struct Input: Decodable { let email: String }
+            let body = try #require(request.httpBody)
+            let email = try JSONDecoder().decode(Input.self, from: body).email.lowercased()
+            registrationCount += 1
+            let result = Registration(verificationRequired: true, email: email, registrationAttempt: "attempt-\(registrationCount)")
+            let data = try JSONEncoder().encode(result)
+            return try response(url, body: String(decoding: data, as: UTF8.self))
+        case "/api/v1/auth/resend-verification":
+            let body = try #require(request.httpBody)
+            resendBodies.append(try JSONDecoder().decode([String: String].self, from: body))
+            return try response(url, body: #"{"ok":true}"#)
+        case "/api/v1/auth/verify":
+            let body = try #require(request.httpBody)
+            let input = try JSONDecoder().decode([String: String].self, from: body)
+            verifyBodies.append(input)
+            let email = try #require(input["token"])
+            if email == "proof-required" {
+                return try response(url, code: 428, body: #"{"error":{"code":"VERIFICATION_PROOF_REQUIRED","message":"Введите пароль регистрации."}}"#)
+            }
+            if email == "wrong-attempt" {
+                return try response(url, code: 403, body: #"{"error":{"code":"VERIFICATION_ATTEMPT_MISMATCH","message":"Введите пароль регистрации."}}"#)
+            }
+            return try response(url, body: """
+            {"ok":true,"email":"\(email)"}
+            """)
+        case "/api/v1/auth/login":
+            if rejectLogin {
+                return try response(url, code: 403, body: #"{"error":{"code":"EMAIL_UNVERIFIED","message":"Подтвердите почту."}}"#)
+            }
+            let body = try #require(request.httpBody)
+            let email = try JSONDecoder().decode([String: String].self, from: body)["email"]
+            if email == "coach@example.com" {
+                let coach = session(3).replacingOccurrences(of: "athlete@example.com", with: "coach@example.com")
+                return try response(url, body: coach)
+            }
+            return try response(url, body: session(1))
+        case "/api/v1/auth/refresh":
+            refreshCount += 1
+            refreshWaiter?.resume()
+            refreshWaiter = nil
+            if holdRefresh { await withCheckedContinuation { releaseWaiter = $0 } }
+            if rejectRefresh { return try unauthorized(url) }
+            return try response(url, body: session(2))
+        case "/api/v1/auth/logout":
+            let body = try #require(request.httpBody)
+            revokedToken = try JSONDecoder().decode([String: String].self, from: body)["refreshToken"]
+            return try response(url, body: #"{"ok":true}"#)
+        case "/api/v1/me", "/api/v1/payments":
+            if url.path.hasSuffix("/payments") {
+                paymentKeys.append(request.value(forHTTPHeaderField: "Idempotency-Key"))
+            }
+            if request.value(forHTTPHeaderField: "Authorization") == "Bearer access-1" {
+                staleCount += 1
+                if staleCount < staleRequests {
+                    await withCheckedContinuation { staleWaiters.append($0) }
+                } else {
+                    staleWaiters.forEach { $0.resume() }
+                    staleWaiters = []
+                }
+                return try unauthorized(url)
+            }
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer access-2")
+            if url.path.hasSuffix("/payments") {
+                return try response(url, body: """
+                {"id":"payment","membershipId":"membership","athleteId":"athlete","athleteName":"Атлет",
+                 "amountMinor":1200,"currency":"RUB","paidAt":"2026-12-06T12:00:00Z","note":""}
+                """)
+            }
+            return try response(url, body: account)
+        default:
+            Issue.record("Unexpected request: \(request)")
+            throw URLError(.badURL)
+        }
+    }
+
+    private var account: String {
+        """
+        {"id":"athlete","email":"athlete@example.com","name":"Атлет","isCoach":false,"isSuperadmin":false,
+         "preferredRole":"athlete","createdAt":"2026-12-05T00:00:00.000Z"}
+        """
+    }
+
+    private func session(_ generation: Int) -> String {
+        """
+        {"accessToken":"access-\(generation)","refreshToken":"refresh-\(generation)","user":\(account)}
+        """
+    }
+
+    private func unauthorized(_ url: URL) throws -> (Data, URLResponse) {
+        try response(url, code: 401, body: #"{"error":{"code":"unauthorized","message":"Войдите снова."}}"#)
+    }
+
+    private func response(_ url: URL, code: Int = 200, body: String) throws -> (Data, URLResponse) {
+        let response = try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
+        return (Data(body.utf8), response)
+    }
+}

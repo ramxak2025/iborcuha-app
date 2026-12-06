@@ -1,0 +1,24 @@
+[Unit]
+Description=iBorcuha email and APNs worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=iborcuha
+Group=iborcuha
+WorkingDirectory=/opt/iborcuha/current
+EnvironmentFile=/etc/iborcuha/server.env
+ExecStart=/usr/bin/node dist/src/worker.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=35
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

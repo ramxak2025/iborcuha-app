@@ -1,0 +1,8 @@
+include:
+  - project.yml
+targets:
+  iBorcuha:
+    settings:
+      base:
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": ""
+        BORCUHA_APS_ENTITLEMENT: ""

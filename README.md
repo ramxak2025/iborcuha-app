@@ -1,173 +1,58 @@
 # iBorcuha
 
-SaaS-платформа для тренеров и учеников единоборств. Управление группами, учениками, финансами, турнирами, посещаемостью, материалами и push-уведомлениями.
+Нативное приложение SwiftUI для iPhone с iOS 18 и новее. Тренеры ведут группы, расписание, посещаемость, абонементы и ручной учёт платежей. Спортсмены подключаются к тренерам по приглашению, отмечаются на занятии по QR, просматривают материалы и ведут историю веса, поясов и достижений. Объявления адресуются группам. Раздел турниров пока служит заглушкой.
 
-## Стек технологий
+Сервер использует Node.js 22, Fastify и PostgreSQL. Веб-панель предназначена для владельца платформы. Мобильное приложение написано на Swift, без React Native и Flutter.
 
-| Слой | Технологии |
-|------|------------|
-| Web | React 19 + Vite 7 + Tailwind CSS 4 (SPA, PWA) |
-| Mobile | React Native / Expo SDK 52 (12 экранов) |
-| Backend | Express 5, PostgreSQL (pg), JWT, bcryptjs, sharp, web-push |
-| Безопасность | helmet, express-rate-limit, AES-256-GCM, audit logging, XSS-санитизация |
-| Deploy | Vercel (serverless) или VDS (PM2 + Nginx) |
+## Запуск локально
 
-## Быстрый старт
+1. Установите Xcode с iOS Simulator, XcodeGen, Node.js 22+ и PostgreSQL 16+.
+2. Создайте отдельную локальную базу для разработки. Пример с Docker:
 
-### 1. Установка зависимостей
+   ~~~sh
+   docker run --rm --name iborcuha-dev-db -p 127.0.0.1:5432:5432 \
+     -e POSTGRES_USER=iborcuha -e POSTGRES_PASSWORD=local-dev \
+     -e POSTGRES_DB=iborcuha_dev -d postgres:16
+   ~~~
 
-```bash
-npm install
-```
+3. Из каталога `server/` установите зависимости, примените миграции и запустите API.
 
-### 2. Настройка переменных окружения
+   ~~~sh
+   export NODE_ENV=development HOST=127.0.0.1 PORT=3100
+   export DATABASE_URL=postgresql://iborcuha:local-dev@127.0.0.1:5432/iborcuha_dev
+   export PUBLIC_ORIGIN=http://localhost:3100
+   export APP_SECRET="$(openssl rand -hex 32)"
+   export DEV_MAIL_DIRECTORY="$(mktemp -d)"
+   npm ci
+   npm run build
+   npm run migrate
+   npm run worker &
+   npm start
+   ~~~
 
-Скопируйте `.env.example` в `.env` и заполните:
+   Локальный обработчик сохраняет тестовые письма в `DEV_MAIL_DIRECTORY`. Откройте ссылку из такого письма в браузере симулятора или передайте её приложению через `iborcuha://`. Для подтверждения на другом устройстве понадобится пароль, введённый при регистрации.
 
-```bash
-cp .env.example .env
-```
+4. Из корня репозитория сгенерируйте проект и откройте его в Xcode.
 
-```env
-# PostgreSQL
-DATABASE_URL=postgresql://iborcuha:YOUR_PASSWORD@localhost:5432/iborcuha
+   ~~~sh
+   xcodegen generate --spec ios/project.yml
+   open ios/iBorcuha.xcodeproj
+   ~~~
 
-# JWT (обязательно сменить в продакшене)
-JWT_SECRET=change-me-to-random-string-64-chars
+   Схема `iBorcuha` в Debug обращается к `http://localhost:3100/api/v1`. Для командной сборки с рабочим Keychain следуйте [инструкции подписи](docs/NATIVE_BUILD.md).
 
-# Сервер
-PORT=3000
+## Проверки
 
-# CORS (необязательно, для dev)
-CORS_ORIGIN=http://localhost:5173
+- `swift test --package-path ios/Packages/BorcuhaCore` запускает 12 тестов Swift Core.
+- `npm test` из `server/` запускает 10 серверных проверок TAP, включая 9 сценариев на PostgreSQL. Задайте `TEST_DATABASE_URL` с именем отдельной базы, оканчивающимся на `_test`. Проверки создают и удаляют собственную временную схему.
+- [GitHub Actions](.github/workflows/ci.yml) запускает проверки API на PostgreSQL, тесты Swift Core и сборку приложения для iOS Simulator.
 
-# Шифрование паролей (AES-256-GCM)
-ENCRYPTION_KEY=your-encryption-key-32-chars-min
+## Развёртывание
 
-# Push-уведомления (VAPID)
-VAPID_PUBLIC_KEY=...
-VAPID_PRIVATE_KEY=...
-```
+На VDS работают API и панель владельца. Текущий Release использует [временный HTTPS-адрес API](https://62.217.182.252/api/v1); состояние сервиса доступно через [healthz](https://62.217.182.252/healthz). Для регистрации и сброса паролей на реальных адресах нужно настроить SMTP. Доставка push-уведомлений на устройства требует настройки APNs и подписи с соответствующей возможностью. Постоянный домен подключается отдельно.
 
-### 3. Запуск в режиме разработки
-
-Фронтенд (Vite dev server):
-```bash
-npm run dev
-```
-
-Бэкенд (Express, порт 3000):
-```bash
-npm run server
-```
-
-При первом запуске сервер автоматически создаст таблицы в PostgreSQL и добавит seed-данные.
-
-## Сборка и деплой
-
-### Vercel
-
-Проект настроен через `vercel.json`. API работает как serverless function (`api/index.js`).
-
-```bash
-vercel deploy
-```
-
-### VDS (PM2 + Nginx)
-
-```bash
-# Сборка + запуск
-npm run start
-
-# Или через PM2
-pm2 start ecosystem.config.cjs
-```
-
-Пример конфигурации Nginx в файле `nginx.conf.example`.
-
-## Структура проекта
-
-```
-gbo/
-├── src/                    # Web-приложение (React)
-│   ├── pages/              # Страницы (21 файл)
-│   ├── components/         # UI-компоненты
-│   ├── context/            # React Context (Auth, Data, Theme)
-│   └── utils/              # API-клиент, хелперы
-├── server/                 # Backend (Express)
-│   ├── routes/             # API-маршруты (auth, data, push, upload, health)
-│   ├── middleware/          # security, audit, crypto, errorHandler, validate
-│   ├── schema.sql          # Схема БД (15 таблиц + audit_log)
-│   ├── auth.js             # JWT-авторизация
-│   ├── db.js               # PostgreSQL connection pool
-│   ├── seed.js             # Начальные данные
-│   └── uploads/            # Загруженные файлы
-├── mobile/                 # Мобильное приложение (Expo)
-│   └── src/screens/        # 12 экранов
-├── api/                    # Vercel serverless entry point
-├── public/                 # Статика (иконки, manifest, sw.js)
-├── vercel.json             # Конфигурация Vercel
-├── ecosystem.config.cjs    # Конфигурация PM2
-├── nginx.conf.example      # Пример Nginx
-└── deploy.sh               # Скрипт деплоя
-```
-
-## Доступные скрипты
-
-| Скрипт | Описание |
-|--------|----------|
-| `npm run dev` | Запуск Vite dev server (HMR) |
-| `npm run build` | Сборка фронтенда в `dist/` |
-| `npm run server` | Запуск Express backend |
-| `npm run start` | Сборка + запуск сервера |
-| `npm run lint` | Проверка ESLint |
-| `npm run test` | Запуск тестов (Vitest) |
-| `npm run preview` | Предпросмотр сборки |
-
-## Переменные окружения
-
-| Переменная | Описание | Обязательна |
-|------------|----------|-------------|
-| `DATABASE_URL` | Connection string PostgreSQL | Да |
-| `JWT_SECRET` | Секрет для подписи JWT-токенов | Да |
-| `PORT` | Порт сервера (по умолчанию 3000) | Нет |
-| `CORS_ORIGIN` | Разрешённый origin для CORS | Нет |
-| `ENCRYPTION_KEY` | Ключ шифрования AES-256-GCM | Рекомендуется |
-| `VAPID_PUBLIC_KEY` | Публичный ключ VAPID для push | Для push |
-| `VAPID_PRIVATE_KEY` | Приватный ключ VAPID для push | Для push |
-| `NODE_ENV` | Окружение (development / production) | Нет |
-| `DB_SSL` | Включить SSL для БД (true/false) | Нет |
-
-## Мобильное приложение
-
-Мобильное приложение находится в директории `mobile/` и работает на Expo SDK 52.
-
-```bash
-cd mobile
-npm install
-npm start
-```
-
-Подробная инструкция по сборке APK: `mobile/BUILD_APK.md`.
-
-### Поддерживаемые экраны
-
-Login, Dashboard, Team, StudentDetail, Groups, Tournaments, TournamentDetail, Cash, Materials, Profile, AddStudent, NotificationSettings
-
-## Роли пользователей
-
-- **superadmin** — полный доступ: управление тренерами, клубами, турнирами, одобрение регистраций
-- **trainer** — управление своими учениками, группами, финансами, материалами, внутренними турнирами
-- **student** — просмотр своих данных, турниров, материалов, настроек уведомлений
-
-## Документация
-
-- [API.md](./API.md) — справочник API-эндпоинтов
-- [SECURITY.md](./SECURITY.md) — механизмы безопасности
-- [CHANGELOG.md](./CHANGELOG.md) — история изменений
-- [PARITY.md](./PARITY.md) — паритет веб/мобильное приложение
-- [AUDIT.md](./AUDIT.md) — полный отчёт аудита
-
-## Лицензия
-
-Проприетарное ПО. Все права защищены.
+- [Развёртывание, PostgreSQL и резервные копии](deploy/README.md)
+- [Настройка и тестирование API](server/README.md)
+- [Временный HTTPS на VDS](docs/INFRASTRUCTURE.md)
+- [Сборка и подпись iOS](docs/NATIVE_BUILD.md)
+- [Архитектура и API](docs/ARCHITECTURE.md)
