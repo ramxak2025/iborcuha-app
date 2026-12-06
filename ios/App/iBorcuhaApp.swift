@@ -2,16 +2,42 @@ import BorcuhaCore
 import SwiftUI
 import UserNotifications
 
+enum TrainingAppearance: String, CaseIterable, Identifiable {
+    static let key = "training-appearance"
+
+    case system, dark, light
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: "Как в системе"
+        case .dark: "Тёмное"
+        case .light: "Светлое"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .dark: .dark
+        case .light: .light
+        }
+    }
+}
+
 @main
 struct iBorcuhaApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
     @State private var model = AppModel()
+    @AppStorage(TrainingAppearance.key) private var appearance = TrainingAppearance.dark
 
     var body: some Scene {
         WindowGroup {
             Group {
                 if model.restoring {
                     ProgressView("Вход в iBorcuha…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(TrainingStyle.canvas.ignoresSafeArea())
                 } else if model.account != nil {
                     TrainingTabs()
                         .id(model.account?.id)
@@ -19,6 +45,7 @@ struct iBorcuhaApp: App {
                     AuthenticationScreen()
                 }
             }
+            .preferredColorScheme(appearance.colorScheme)
             .environment(model)
             .tint(TrainingStyle.action)
             .task {

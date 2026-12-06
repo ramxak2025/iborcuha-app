@@ -2,47 +2,162 @@ import BorcuhaCore
 import SwiftUI
 
 struct FinanceScreen: View {
+    enum AthleteSection { case memberships, payments }
+
     @Environment(AppModel.self) private var model
     @State private var plans = RemoteList<Membership>()
     @State private var payments = RemoteList<Payment>()
     @State private var issue = false
     @State private var receipt = false
     let role: Role
+    let initialSection: AthleteSection
+
+    @State private var period = PaymentPeriod.month
+
+    init(role: Role, initialSection: AthleteSection = .memberships) {
+        self.role = role
+        self.initialSection = initialSection
+    }
+
+    private var screenTitle: String {
+        if role == .coach { return "Финансы" }
+        return initialSection == .payments ? "История оплат" : "Абонементы"
+    }
 
     var body: some View {
-        List {
-            Section("Абонементы") {
-                if role == .coach {
-                    Button("Выдать абонемент", systemImage: "plus") { issue = true }.frame(minHeight: 44)
-                }
-                RemoteRows(source: plans, emptyTitle: "Пока нет абонементов",
-                           emptyDescription: role == .coach ? "Абонемент можно выдать подключённому спортсмену." : "Здесь появятся абонементы ваших тренеров.",
-                           retry: loadPlans) { items in
-                    ForEach(items, id: \.id) { item in
-                        NavigationLink {
-                            MembershipDetailScreen(membership: item, role: role, didChange: load)
-                        } label: { MembershipLabel(membership: item, role: role) }
-                    }
-                }
-            }
-            Section("История оплат") {
-                if role == .coach && !plans.items.isEmpty {
-                    Button("Записать оплату", systemImage: "plus") { receipt = true }.frame(minHeight: 44)
-                }
-                RemoteRows(source: payments, emptyTitle: "Пока нет записей об оплате",
-                           emptyDescription: "Здесь появятся оплаты, которые запишет тренер.", retry: loadPayments) { items in
-                    ForEach(items, id: \.id) { payment in
-                        PaymentLabel(payment: payment, showAthlete: role == .coach,
-                                     membership: plans.items.first { $0.id == payment.membershipId })
-                    }
-                }
+        SportPage {
+            if role == .coach {
+                overview
+                history
+                memberships
+            } else if initialSection == .payments {
+                history
+                memberships
+            } else {
+                memberships
+                history
             }
         }
-        .navigationTitle(role == .coach ? "Финансы" : "Абонементы")
+        .navigationTitle(screenTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(role == .coach ? .hidden : .visible, for: .navigationBar)
         .sheet(isPresented: $issue) { MembershipIssueSheet(onSave: load) }
         .sheet(isPresented: $receipt) { PaymentEditSheet(memberships: plans.items, onSave: load) }
         .task { await load() }
         .refreshable { await load() }
+    }
+
+    private var visiblePayments: [Payment] {
+        let now = Date.now
+        return payments.items.filter { period.includes($0.paidAt, relativeTo: now) }
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Получено").font(.headline)
+                Spacer(minLength: 4)
+                Picker("Период", selection: $period) {
+                    ForEach(PaymentPeriod.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .font(.subheadline)
+                .frame(minHeight: 44)
+            }
+            if payments.loaded && payments.error == nil {
+                totals
+            } else if payments.loading {
+                ProgressView("Загрузка оплат…")
+            }
+            if !plans.items.isEmpty {
+                Button("Записать оплату", systemImage: "plus") { receipt = true }
+                    .buttonStyle(SportPrimaryButtonStyle())
+                    .padding(.top, 8)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: period)
+    }
+
+    private var totals: some View {
+        let byCurrency = Dictionary(grouping: visiblePayments, by: \.currency)
+        let currencies = byCurrency.keys.sorted()
+        return VStack(alignment: .leading, spacing: 4) {
+            if currencies.isEmpty {
+                Text("0 ₽")
+            }
+            ForEach(currencies, id: \.self) { currency in
+                Text(formattedTotal(byCurrency[currency, default: []], currency: currency))
+            }
+        }
+        .font(TrainingStyle.display(size: 49, relativeTo: .largeTitle))
+        .monospacedDigit()
+        .contentTransition(.numericText())
+    }
+
+    private func formattedTotal(_ items: [Payment], currency: String) -> String {
+        var total = 0
+        for item in items {
+            let (amount, overflow) = total.addingReportingOverflow(item.amountMinor)
+            guard !overflow else { return "Сумма недоступна" }
+            total = amount
+        }
+        return Money.formatted(total, currency: currency)
+    }
+
+    private var memberships: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if role == .coach || initialSection != .memberships {
+                HStack {
+                    SportSectionHeader("Абонементы")
+                    Spacer(minLength: 4)
+                    if role == .coach {
+                        Button("Выдать", systemImage: "plus") { issue = true }
+                            .buttonStyle(TrainingTextButtonStyle())
+                            .accessibilityLabel("Выдать абонемент")
+                    }
+                }
+            }
+            RemoteRows(source: plans, emptyTitle: "Пока нет абонементов",
+                       emptyDescription: role == .coach ? "Абонемент можно выдать подключённому спортсмену." : "Здесь появятся абонементы ваших тренеров.",
+                       retry: loadPlans) { items in
+                if role == .athlete {
+                    MembershipPasses(items: items) { item in
+                        MembershipDetailScreen(membership: item, role: role, didChange: load)
+                    }
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(items) { item in
+                            NavigationLink {
+                                MembershipDetailScreen(membership: item, role: role, didChange: load)
+                            } label: { SportRow { MembershipLabel(membership: item, role: role) } }
+                            .buttonStyle(.plain)
+                            if item.id != items.last?.id { Divider().overlay(TrainingStyle.divider) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if role == .coach || initialSection != .payments { SportSectionHeader("История оплат") }
+            RemoteRows(source: payments, emptyTitle: "Пока нет записей об оплате",
+                       emptyDescription: "Здесь появятся оплаты, которые запишет тренер.", retry: loadPayments) { items in
+                let visible = role == .coach ? visiblePayments : items
+                if visible.isEmpty {
+                    EmptyRow(title: "За этот период оплат нет", description: "Выберите другой период, чтобы посмотреть предыдущие записи.")
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(visible) { payment in
+                            PaymentLabel(payment: payment, showAthlete: role == .coach,
+                                         membership: plans.items.first { $0.id == payment.membershipId })
+                            if payment.id != visible.last?.id { Divider().overlay(TrainingStyle.divider) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func load() async {
@@ -53,6 +168,148 @@ struct FinanceScreen: View {
 
     private func loadPlans() async { await plans.load { try await model.requireClient().memberships(role: role) } }
     private func loadPayments() async { await payments.load { try await model.requireClient().payments(role: role) } }
+}
+
+private enum PaymentPeriod: String, CaseIterable, Identifiable {
+    case month = "Этот месяц"
+    case recent = "Последние 30 дней"
+    case all = "Всё время"
+
+    var id: Self { self }
+
+    func includes(_ value: String, relativeTo now: Date) -> Bool {
+        guard self != .all else { return true }
+        guard let date = APIDate.parse(value) else { return false }
+        let calendar = Calendar.current
+        switch self {
+        case .month:
+            return calendar.isDate(date, equalTo: now, toGranularity: .month)
+        case .recent:
+            let today = calendar.startOfDay(for: now)
+            let start = calendar.date(byAdding: .day, value: -29, to: today) ?? today
+            return date >= start && date <= now
+        case .all:
+            return true
+        }
+    }
+}
+
+struct MembershipPasses<Destination: View>: View {
+    @Namespace private var passTransition
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var current: String?
+    let items: [Membership]
+    @ViewBuilder let destination: (Membership) -> Destination
+
+    private var sorted: [Membership] {
+        items.filter { $0.status == "active" } + items.filter { $0.status != "active" }
+    }
+
+    var body: some View {
+        if sorted.count == 1, let item = sorted.first {
+            passLink(item)
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 10) {
+                        ForEach(sorted) { item in
+                            passLink(item)
+                                .containerRelativeFrame(.horizontal) { width, _ in max(0, width - 32) }
+                                .id(item.id)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                .scrollPosition(id: $current, anchor: .leading)
+                let index = sorted.firstIndex { $0.id == current } ?? 0
+                Text("Абонемент \(index + 1) из \(sorted.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(TrainingStyle.secondaryText)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func passLink(_ item: Membership) -> some View {
+        NavigationLink {
+            destination(item)
+                .trainingZoom(id: item.id, in: passTransition, enabled: !reduceMotion)
+        } label: {
+            MembershipPass(membership: item)
+                .matchedTransitionSource(id: item.id, in: passTransition)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct MembershipPass: View {
+    let membership: Membership
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(membership.title)
+                        .font(TrainingStyle.display(.title3))
+                    Text(membership.coachName)
+                        .font(.subheadline)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.right")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 17)
+            .padding(.top, 15)
+            .padding(.bottom, 10)
+            Canvas { context, size in
+                let y = size.height / 2
+                var line = Path()
+                line.move(to: CGPoint(x: 0, y: y))
+                line.addLine(to: CGPoint(x: size.width, y: y))
+                context.stroke(line, with: .color(TrainingStyle.printInk.opacity(0.35)),
+                               style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+                for x in [CGFloat.zero, size.width] {
+                    context.fill(Path(ellipseIn: CGRect(x: x - 5, y: y - 5, width: 10, height: 10)), with: .color(TrainingStyle.canvas))
+                }
+            }
+            .frame(height: 10)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                if let remaining = membership.visitsRemaining, let total = membership.visitsTotal, total > 0 {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("\(remaining) / \(total)").font(TrainingStyle.display(.title)).monospacedDigit()
+                            Text("посещений осталось").font(.subheadline)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(remaining) / \(total)").font(TrainingStyle.display(.title)).monospacedDigit()
+                            Text("посещений осталось").font(.subheadline)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Осталось посещений: \(remaining) из \(total)")
+                }
+                if let end = membership.endsOn {
+                    Label("До \(trainingDate(end))", systemImage: "calendar")
+                        .font(.headline)
+                }
+                Text(MembershipLabel.membershipStatus(membership.status))
+                    .font(.caption.weight(.semibold))
+            }
+            .padding(.horizontal, 17)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+        }
+        .foregroundStyle(TrainingStyle.printInk)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TrainingStyle.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
 }
 
 struct MembershipLabel: View {
@@ -70,7 +327,7 @@ struct MembershipLabel: View {
             if let end = membership.endsOn {
                 Text("Действует до \(trainingDate(end))")
             }
-            Text(membershipStatus(membership.status))
+            Text(Self.membershipStatus(membership.status))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -78,7 +335,7 @@ struct MembershipLabel: View {
         .frame(minHeight: 44, alignment: .leading)
     }
 
-    private func membershipStatus(_ status: String) -> String {
+    static func membershipStatus(_ status: String) -> String {
         switch status {
         case "active": "Действует"
         case "pending", "upcoming", "scheduled": "Скоро начнётся"
@@ -95,23 +352,37 @@ private struct PaymentLabel: View {
     let showAthlete: Bool
     var membership: Membership?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(Money.formatted(payment.amountMinor, currency: payment.currency))
-                .font(.headline)
-                .monospacedDigit()
-            if let membership {
-                Text(showAthlete ? membership.title : "\(membership.coachName) · \(membership.title)")
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
+            VStack(alignment: .leading, spacing: 4) {
+                if showAthlete { Text(payment.athleteName).font(.headline) }
+                if let membership {
+                    Text(showAthlete ? membership.title : "\(membership.coachName) · \(membership.title)")
+                        .font(showAthlete ? .subheadline : .headline)
+                }
+                Text(trainingDate(payment.paidAt))
+                    .font(.subheadline)
+                    .foregroundStyle(TrainingStyle.secondaryText)
+                if let note = payment.note.optionalValue {
+                    Text(note).font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
+                }
             }
-            if showAthlete { Text(payment.athleteName) }
-            Text(trainingDate(payment.paidAt)).foregroundStyle(.secondary)
-            if let note = payment.note.optionalValue { Text(note).foregroundStyle(.secondary) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(Money.formatted(payment.amountMinor, currency: payment.currency))
+                .font(.headline.monospacedDigit())
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
     }
 }
 
-private struct MembershipDetailScreen: View {
+struct MembershipDetailScreen: View {
     @Environment(AppModel.self) private var model
     @State private var payments = RemoteList<Payment>()
     @State private var add = false
@@ -273,7 +544,7 @@ private struct MembershipIssueSheet: View {
     private func loadGroups() async { await groups.load { try await model.requireClient().groups(role: .coach) } }
 }
 
-private struct PaymentEditSheet: View {
+struct PaymentEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var membershipId: String?

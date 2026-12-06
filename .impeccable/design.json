@@ -1,57 +1,110 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-06T02:59:00Z",
+  "generatedAt": "2026-12-06T04:42:13Z",
   "title": "Design System: iBorcuha",
   "extensions": {
     "colorMeta": {
+      "canvas-light": {
+        "role": "neutral",
+        "displayName": "Светлая поверхность"
+      },
+      "canvas-dark": {
+        "role": "neutral",
+        "displayName": "Графитовая поверхность"
+      },
+      "surface-light": {
+        "role": "neutral",
+        "displayName": "Светлая подложка"
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Тёмная подложка"
+      },
       "action-light": {
         "role": "primary",
-        "displayName": "Красный акцент, светлая тема"
+        "displayName": "Действие на светлом фоне"
       },
       "action-dark": {
         "role": "primary",
-        "displayName": "Красный акцент, тёмная тема"
+        "displayName": "Действие на тёмном фоне"
       },
-      "ink-light": {
+      "paper": {
         "role": "neutral",
-        "displayName": "Графит, светлая тема"
+        "displayName": "Бумага абонемента"
       },
-      "ink-dark": {
+      "print-ink": {
         "role": "neutral",
-        "displayName": "Графит, тёмная тема"
+        "displayName": "Чернила"
+      },
+      "belt-purple": {
+        "role": "primary",
+        "displayName": "Пурпурный пояс"
+      },
+      "chalk": {
+        "role": "neutral",
+        "displayName": "Светлая ткань"
+      },
+      "primary-fill-dark": {
+        "role": "primary",
+        "displayName": "Заливка действия на тёмном фоне"
+      },
+      "on-primary-dark": {
+        "role": "neutral",
+        "displayName": "Чернила на сиреневой кнопке"
       }
     },
     "typographyMeta": {
-      "session-time": {
-        "displayName": "Время тренировки",
-        "purpose": "Крупное сжатое время ближайшего занятия с моноширинными цифрами; размер задаётся системным largeTitle."
+      "session-title": {
+        "displayName": "Название занятия",
+        "purpose": "Группа на домашней афише."
+      },
+      "section-title": {
+        "displayName": "Раздел",
+        "purpose": "Навигация по содержимому страницы."
+      },
+      "body": {
+        "displayName": "Основной текст",
+        "purpose": "Имена, данные и формы с Dynamic Type."
       }
     },
     "motion": [
       {
         "name": "attendance-change",
-        "value": "ease-out 0.2s",
-        "purpose": "Обновление отметки; отключается при Reduce Motion."
+        "value": "spring 0.26s / 0.83",
+        "purpose": "Подтверждённая отметка спортсмена. Учитывает Reduce Motion."
+      },
+      {
+        "name": "week-selection",
+        "value": "ease-out 0.22s",
+        "purpose": "Переход между неделями по кнопке. Учитывает Reduce Motion."
+      },
+      {
+        "name": "selected-day",
+        "value": "spring 0.30s / 0.85",
+        "purpose": "Перемещение индикатора выбранного дня."
+      },
+      {
+        "name": "session-and-membership",
+        "value": "iOS zoom",
+        "purpose": "Интерактивное раскрытие занятия и абонемента."
       }
     ]
   },
   "components": [],
   "narrative": {
-    "overview": "Спортивный характер выражен плотной типографикой и сдержанным красным акцентом внутри привычного интерфейса iOS. UFC, ADCC и BJJ задали энергию, но идентичность оригинальна; исходный векторный знак iB находится в ios/App/Assets.xcassets/BrandMark.imageset.",
+    "overview": "Главное действие тренировки занимает одну афишу, абонементы используют талоны, а коллекции и операции располагаются на общей плоскости.",
     "keyCharacteristics": [
-      "Системная навигация iOS",
-      "Адаптивный красный акцент",
-      "Контрастный блок ближайшего занятия",
-      "Реальные данные и явные состояния"
+      "Знак iB владельца с пурпурным узлом",
+      "Пурпурный акцент и светлая ткань",
+      "Roboto Condensed и San Francisco",
+      "Контекст и операции сразу над содержимым вкладок",
+      "Нативные жесты и Reduce Motion"
     ],
     "dos": [
-      "Сохраняйте системные элементы управления, читаемую иерархию и действия достаточного размера.",
-      "Показывайте реальные данные, загрузку, пустое состояние и доступное восстановление после ошибки.",
-      "Используйте оригинальный знак и учитывайте адаптивные системные цвета."
+      "Оставлять доступ к личному прогрессу спортсмену без тренера.",
+      "Показывать состояние операции по ответу API.",
+      "Сохранять системные жесты и масштабирование текста."
     ],
-    "donts": [
-      "Не используйте логотипы UFC или ADCC и не подразумевайте связь с этими организациями.",
-      "Не подменяйте реальные показатели вымышленной статистикой."
-    ]
+    "donts": []
   }
 }

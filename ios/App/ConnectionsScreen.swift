@@ -9,24 +9,42 @@ struct ConnectionsScreen: View {
     @State private var disconnect: CoachConnection?
 
     var body: some View {
-        List {
+        SportPage {
+            Button("Подключить тренера", systemImage: "person.badge.plus") { join = true }
+                .buttonStyle(SportPrimaryButtonStyle())
             if let error = action.error { ProblemRow(message: error) }
             RemoteRows(source: connections, emptyTitle: "Тренеры пока не подключены",
                        emptyDescription: "Введите код, который прислал тренер.", retry: load) { items in
-                ForEach(items, id: \.id) { coach in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(coach.coachName).font(.headline)
-                        if let club = coach.clubName?.optionalValue {
-                            Text(club).foregroundStyle(.secondary)
+                SportCard(padding: 12) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(items, id: \.id) { coach in
+                            HStack(spacing: 10) {
+                                InitialsAvatar(name: coach.coachName)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(coach.coachName).font(.headline)
+                                    if let club = coach.clubName?.optionalValue {
+                                        Text(club).font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                Menu {
+                                    Button("Отключить тренера", systemImage: "person.badge.minus", role: .destructive) {
+                                        disconnect = coach
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .font(.title3)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("Действия: \(coach.coachName)")
+                            }
+                            .padding(.vertical, 5)
+                            if coach.id != items.last?.id { Divider().overlay(TrainingStyle.divider) }
                         }
-                        Button("Отключить тренера", role: .destructive) { disconnect = coach }
-                            .buttonStyle(.borderless)
-                            .font(.subheadline)
-                            .frame(minHeight: 44, alignment: .leading)
                     }
                 }
             }
-            Button("Подключить тренера", systemImage: "person.badge.plus") { join = true }.frame(minHeight: 44)
         }
         .navigationTitle("Мои тренеры")
         .navigationBarTitleDisplayMode(.inline)

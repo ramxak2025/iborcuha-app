@@ -1,43 +1,251 @@
 import BorcuhaCore
+import Charts
 import SwiftUI
 
 struct ProgressScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var entries = RemoteList<ProgressEntry>()
     @State private var selected: BorcuhaCore.ProgressKind = .weight
     @State private var add = false
 
+    private var visible: [ProgressEntry] {
+        entries.items.filter { $0.kind == selected }.sorted {
+            if $0.occurredOn != $1.occurredOn { return $0.occurredOn > $1.occurredOn }
+            return $0.createdAt > $1.createdAt
+        }
+    }
+
     var body: some View {
-        List {
-            Section {
-                Picker("Вид записей", selection: $selected) {
-                    ForEach(BorcuhaCore.ProgressKind.allCases, id: \.self) { kind in Text(kind.title).tag(kind) }
+        SportPage {
+            HStack(spacing: 8) {
+                kindSelector.frame(maxWidth: .infinity, alignment: .leading)
+                if !visible.isEmpty || !entries.loaded {
+                    Button { add = true } label: {
+                        Image(systemName: "plus")
+                            .font(.headline.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(selected.newTitle)
                 }
-                .pickerStyle(.navigationLink)
-                .frame(minHeight: 44)
-                Button(selected.newTitle, systemImage: "plus") { add = true }.frame(minHeight: 44)
             }
-            Section(selected.title) {
-                if let error = entries.error { ProblemRow(message: error) { Task { await load() } } }
-                if entries.loading && !entries.loaded { ProgressView("Загрузка прогресса…") }
-                let visible = entries.items.filter { $0.kind == selected }
-                if entries.loaded && visible.isEmpty && entries.error == nil {
+            if let error = entries.error {
+                ProblemRow(message: error) { Task { await load() } }
+            }
+            if entries.loading && !entries.loaded { ProgressView("Загрузка прогресса…") }
+            if entries.loaded && visible.isEmpty && entries.error == nil {
+                VStack(alignment: .leading, spacing: 15) {
                     EmptyRow(title: "Записей пока нет", description: selected.emptyDescription)
+                    Button(selected.newTitle, systemImage: "plus") { add = true }
+                        .buttonStyle(SportPrimaryButtonStyle())
                 }
-                ForEach(visible, id: \.id) { entry in
-                    NavigationLink {
-                        ProgressDetailScreen(entry: entry, onDelete: load)
-                    } label: { ProgressLabel(entry: entry) }
+            }
+            if !visible.isEmpty {
+                if selected == .weight {
+                    WeightHistoryChart(entries: visible)
+                }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    SportSectionHeader(selected == .weight ? "История измерений" : "История")
+                        .padding(.bottom, 8)
+                    ForEach(visible) { entry in
+                        NavigationLink {
+                            ProgressDetailScreen(entry: entry, onDelete: load)
+                        } label: {
+                            historyItem(entry)
+                        }
+                        .buttonStyle(.plain)
+                        if entry.id != visible.last?.id { Divider() }
+                    }
                 }
             }
         }
         .navigationTitle("Прогресс")
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $add) { ProgressEditSheet(kind: selected, onSave: load) }
         .task { await load() }
         .refreshable { await load() }
     }
 
+    private var kindSelector: some View {
+        let picker = Picker("Вид записей", selection: $selected) {
+            ForEach(BorcuhaCore.ProgressKind.allCases, id: \.self) { kind in
+                Text(kind == .rank && !typeSize.isAccessibilitySize ? "Ранги" : kind.title)
+                    .accessibilityLabel(kind.title)
+                    .tag(kind)
+            }
+        }
+        return Group {
+            if typeSize.isAccessibilitySize { picker.pickerStyle(.menu) }
+            else { picker.pickerStyle(.segmented) }
+        }
+        .frame(minHeight: 44, alignment: .leading)
+        .sensoryFeedback(.selection, trigger: selected)
+    }
+
+    private func historyItem(_ entry: ProgressEntry) -> some View {
+        HStack(spacing: 12) {
+            if entry.kind == .weight {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(trainingDate(entry.occurredOn))
+                            .font(.subheadline)
+                            .foregroundStyle(TrainingStyle.secondaryText)
+                        Spacer(minLength: 4)
+                        Text("\(entry.value.replacingOccurrences(of: ".", with: ",")) кг")
+                            .font(.headline.monospacedDigit())
+                    }
+                    ProgressLabel(entry: entry)
+                }
+            } else {
+                Circle()
+                    .fill(entry.id == visible.first?.id ? TrainingStyle.action : TrainingStyle.divider)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                ProgressLabel(entry: entry)
+                Spacer(minLength: 4)
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(TrainingStyle.secondaryText)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 7)
+        .frame(minHeight: 48)
+        .contentShape(Rectangle())
+    }
+
     private func load() async { await entries.load { try await model.requireClient().progress() } }
+}
+
+private struct WeightHistoryChart: View {
+    private struct Measurement: Identifiable {
+        let id: String
+        let date: Date
+        let value: Double
+        let displayValue: String
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var inspectedDate: Date?
+    @ScaledMetric(relativeTo: .body) private var chartHeight = 166.0
+    let entries: [ProgressEntry]
+
+    private var measurements: [Measurement] {
+        entries.reversed().compactMap { entry in
+            let normalized = entry.value.replacingOccurrences(of: ",", with: ".")
+            guard let date = APIDate.parse(entry.occurredOn),
+                  let value = Double(normalized), value.isFinite, value > 0 else { return nil }
+            return Measurement(id: entry.id, date: date, value: value, displayValue: normalized.replacingOccurrences(of: ".", with: ","))
+        }
+    }
+
+    var body: some View {
+        let points = measurements
+        if let latest = points.last {
+            let inspected = inspectedDate.flatMap { date in
+                points.reversed().min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+            }
+            VStack(alignment: .leading, spacing: 13) {
+                HStack(alignment: .top, spacing: 8) {
+                    currentMeasurement(inspected ?? latest)
+                    Spacer(minLength: 2)
+                    if let inspected, inspected.id != latest.id {
+                        Button("К последнему") { inspectedDate = nil }
+                            .buttonStyle(TrainingTextButtonStyle())
+                    }
+                }
+                weightChart(points: points, highlight: inspected)
+                if points.count > 1 {
+                    Text("Коснитесь графика, чтобы выбрать измерение.")
+                        .font(.caption)
+                        .foregroundStyle(TrainingStyle.secondaryText)
+                }
+            }
+            .sensoryFeedback(.selection, trigger: inspected?.id)
+        }
+    }
+
+    private func currentMeasurement(_ measurement: Measurement) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(measurement.displayValue)
+                    .font(TrainingStyle.display(size: 49, relativeTo: .largeTitle).monospacedDigit())
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: measurement.value)
+                Text("кг").font(.title3.weight(.semibold))
+            }
+            Text(measurement.date.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "ru_RU"))))
+                .font(.subheadline)
+                .foregroundStyle(TrainingStyle.secondaryText)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func weightChart(points: [Measurement], highlight: Measurement?) -> some View {
+        Chart {
+            ForEach(points) { point in
+                if points.count > 1 {
+                    LineMark(x: .value("Дата", point.date), y: .value("Вес, кг", point.value))
+                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                        .foregroundStyle(TrainingStyle.action)
+                }
+                PointMark(x: .value("Дата", point.date), y: .value("Вес, кг", point.value))
+                    .symbolSize(point.id == highlight?.id ? 68 : 25)
+                    .foregroundStyle(TrainingStyle.action)
+                    .accessibilityLabel(point.date.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "ru_RU"))))
+                    .accessibilityValue("\(point.displayValue) кг")
+            }
+            if let highlight {
+                RuleMark(x: .value("Дата", highlight.date))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .foregroundStyle(TrainingStyle.secondaryText)
+                    .accessibilityHidden(true)
+            }
+        }
+        .chartXScale(domain: dateDomain(points))
+        .chartYScale(domain: weightDomain(points))
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 3)) {
+                AxisValueLabel(format: .dateTime.day().month(.abbreviated).locale(Locale(identifier: "ru_RU")))
+                    .foregroundStyle(TrainingStyle.secondaryText)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) {
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(TrainingStyle.divider)
+                AxisValueLabel().foregroundStyle(TrainingStyle.secondaryText)
+            }
+        }
+        .chartXSelection(value: $inspectedDate)
+        .chartGesture { proxy in
+            SpatialTapGesture()
+                .onEnded { proxy.selectXValue(at: $0.location.x) }
+                .simultaneously(with: DragGesture(minimumDistance: 8).onChanged { gesture in
+                    guard abs(gesture.translation.width) >= abs(gesture.translation.height) else { return }
+                    proxy.selectXValue(at: gesture.location.x)
+                })
+        }
+        .frame(height: chartHeight)
+        .accessibilityLabel("График веса в килограммах")
+    }
+
+    private func dateDomain(_ points: [Measurement]) -> ClosedRange<Date> {
+        let first = points.first?.date ?? .now
+        let last = points.last?.date ?? first
+        let padding = first == last ? 2 : 1
+        let start = Calendar.current.date(byAdding: .day, value: -padding, to: first) ?? first.addingTimeInterval(-86_400)
+        let end = Calendar.current.date(byAdding: .day, value: padding, to: last) ?? last.addingTimeInterval(86_400)
+        return start...end
+    }
+
+    private func weightDomain(_ points: [Measurement]) -> ClosedRange<Double> {
+        let values = points.map(\.value)
+        let minimum = values.min() ?? 0
+        let maximum = values.max() ?? minimum
+        let padding = max((maximum - minimum) * 0.18, 0.5)
+        return max(0, minimum - padding)...(maximum + padding)
+    }
 }
 
 private struct ProgressLabel: View {
@@ -68,16 +276,33 @@ private struct ProgressDetailScreen: View {
     let entry: ProgressEntry
     let onDelete: () async -> Void
 
+    private var detailValue: String {
+        if entry.kind == .weight {
+            return "\(entry.value.replacingOccurrences(of: ".", with: ",")) кг"
+        }
+        return entry.value
+    }
+
     var body: some View {
-        List {
-            Section {
-                ProgressLabel(entry: entry)
-                if let note = entry.note.optionalValue { Text(note) }
+        SportPage {
+            SportCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(trainingDate(entry.occurredOn), systemImage: entry.kind.symbol)
+                        .font(.subheadline)
+                        .foregroundStyle(TrainingStyle.secondaryText)
+                    Text(detailValue)
+                        .font(TrainingStyle.display(.largeTitle).monospacedDigit())
+                        .accessibilityAddTraits(.isHeader)
+                    if let sport = entry.sport { Text(sport).font(.subheadline) }
+                    if let note = entry.note.optionalValue {
+                        Divider()
+                        Text(note).textSelection(.enabled)
+                    }
+                }
             }
-            Section {
-                if let error = action.error { ProblemRow(message: error) }
-                Button("Удалить запись", role: .destructive) { delete = true }.frame(minHeight: 44)
-            }
+            if let error = action.error { ProblemRow(message: error) }
+            Button("Удалить запись", systemImage: "trash", role: .destructive) { delete = true }
+                .frame(minHeight: 44)
         }
         .disabled(action.busy)
         .navigationTitle(entry.kind.title)
@@ -151,6 +376,14 @@ private struct ProgressEditSheet: View {
 }
 
 private extension BorcuhaCore.ProgressKind {
+    var symbol: String {
+        switch self {
+        case .weight: "scalemass"
+        case .rank: "medal"
+        case .achievement: "trophy"
+        }
+    }
+
     var title: String {
         switch self {
         case .weight: "Вес"

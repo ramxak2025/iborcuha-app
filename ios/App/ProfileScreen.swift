@@ -5,6 +5,7 @@ import UserNotifications
 struct ProfileScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
+    @AppStorage(TrainingAppearance.key) private var appearance = TrainingAppearance.dark
     @State private var edit = false
     @State private var delete = false
     @State private var signOut = false
@@ -15,12 +16,15 @@ struct ProfileScreen: View {
             List {
                 if let account = model.account {
                     Section {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(account.name).font(.title2.bold())
-                            Text(account.email).foregroundStyle(.secondary)
-                            if let phone = account.phone?.optionalValue { Text(phone) }
+                        HStack(alignment: .top, spacing: 12) {
+                            InitialsAvatar(name: account.name, size: 44)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(account.name).font(TrainingStyle.display(.title2))
+                                Text(account.email).foregroundStyle(TrainingStyle.secondaryText)
+                                if let phone = account.phone?.optionalValue { Text(phone) }
+                            }
                         }
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 8)
                         Button("Изменить профиль") { edit = true }.frame(minHeight: 44)
                     }
                     Section("Режим работы") {
@@ -38,6 +42,10 @@ struct ProfileScreen: View {
                         }
                     }
                     Section("Настройки") {
+                        Picker("Оформление", selection: $appearance) {
+                            ForEach(TrainingAppearance.allCases) { Text($0.title).tag($0) }
+                        }
+                        .frame(minHeight: 44)
                         NavigationLink("Уведомления", destination: NotificationSettingsScreen())
                             .frame(minHeight: 44)
                     }
@@ -47,6 +55,8 @@ struct ProfileScreen: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(TrainingStyle.canvas)
             .navigationTitle("Профиль")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -195,6 +205,8 @@ private struct NotificationSettingsScreen: View {
                 if let error = action.error { ProblemRow(message: error) }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(TrainingStyle.canvas)
         .navigationTitle("Уведомления")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadAuthorization(); await refresh() }

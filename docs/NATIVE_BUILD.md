@@ -21,9 +21,9 @@ xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
 
 Проверки CI подтверждают наличие ad-hoc подписи, симуляторного `application-identifier` и упакованного `PrivacyInfo.xcprivacy`. Для интерактивного запуска выберите iPhone Simulator в Xcode. Используйте отдельный симулятор для разных префиксов подписи: Keychain разделяет данные по идентификатору приложения.
 
-## Архив для устройства
+## Архив для разработки на устройстве
 
-Войдите в Xcode под аккаунтом команды, которой принадлежит явный App ID `ru.iborcuha.app`. Включите Push Notifications для App ID. Проект подключает `Configuration/Push.entitlements` для сборок под физическое устройство. Задайте `APPLE_TEAM_ID` для команды ниже. Если `DEVELOPMENT_TEAM` уже указан в игнорируемом `Local.xcconfig`, опустите одноимённый аргумент.
+Для автоматического провижининга войдите в Xcode под аккаунтом команды, которой принадлежит явный App ID `ru.iborcuha.app`. Включите Push Notifications для App ID. Проект подключает `Configuration/Push.entitlements` для сборок под физическое устройство. Задайте `APPLE_TEAM_ID` для команды ниже. Если `DEVELOPMENT_TEAM` уже указан в игнорируемом `Local.xcconfig`, опустите одноимённый аргумент.
 
 ~~~sh
 xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
@@ -37,16 +37,18 @@ Debug и Release используют entitlement `development` и переда�
 
 Для разработки с wildcard-профилем сгенерируйте проект командой `xcodegen generate --spec ios/project-no-push.yml`, затем выполните команду архива Release выше. Если профиль уже доступен локально, опустите `-allowProvisioningUpdates`. В такой сборке приложение отображает статус о том, что push не подключены. Чтобы вернуться к сборке с push, сгенерируйте проект из `ios/project.yml`. Установка на физическое устройство или распространение требуют подходящего профиля и отдельного процесса экспорта.
 
-## Проверка сборки
+## Внутренний TestFlight
 
-Финальные пакеты от 6 декабря 2026 года собраны Xcode 26.6 (17F113) из одного снимка исходников с профилем проекта `project-no-push.yml`. Они находятся в локальном каталоге `artifacts/`, который исключён из Git.
+6 декабря 2026 года сборка 1.0 (2) с push была собрана в конфигурации Distribution, подписана и опубликована во внутренней группе TestFlight. Использовались сертификат Apple Distribution, профиль `iBorcuha App Store` и API-ключ App Store Connect. Этот путь работает без входа в аккаунт через Xcode. Параметры архива, экспорта и результаты проверки описаны в [инструкции TestFlight](TESTFLIGHT.md).
+
+## Исторические пакеты NoPush
+
+Пакеты предыдущей проверочной сборки от 6 декабря 2026 года собраны Xcode 26.6 (17F113) из одного снимка исходников с профилем проекта `project-no-push.yml`. Они находятся в локальном каталоге `artifacts/`, который исключён из Git.
 
 - `iBorcuha-Release-NoPush.xcarchive.zip` содержит Release-архив для arm64 с подписью Apple Development и сохранённым профилем `iOS Team Provisioning Profile: *`. Проверены подпись, идентификатор `ru.iborcuha.app`, минимальная версия iOS 18.0, HTTPS-адрес API, встроенный манифест и совпадение UUID бинарного файла с dSYM. Архив собран без `aps-environment`.
 - `iBorcuha-SignedSimulator.app` содержит Debug для iOS Simulator с ad-hoc подписью и идентификатором приложения для Keychain. Использует локальный API `http://localhost:3100/api/v1`.
 
 SHA-256 архива `d88cea0b1f550a2839a95ee46510c89d93447529a4f0bfd84179960ec6e8fff5`. После изменения обработки календарных дат 12 тестов Core прошли в Debug с часовым поясом Лос-Анджелеса и 12 в Release с часовым поясом Москвы.
-
-Архив с push остановился на автоматическом провижининге. Xcode сообщил `No Accounts: Add a new account in Accounts settings`, а доступный `iOS Team Provisioning Profile: *` не содержит capability Push Notifications и entitlement `aps-environment`. Для реальной доставки нужны вход в Xcode под командой разработчика, профиль для явного App ID с push и действующий серверный ключ APNs. Экспорт, установка на устройство и загрузка в App Store Connect не выполнялись.
 
 ## Privacy manifest
 

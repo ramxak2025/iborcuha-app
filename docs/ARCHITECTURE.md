@@ -104,4 +104,8 @@ Admin:
 
 ## Delivery state
 
-Production domain, SMTP sender credentials, and Apple signing/APNs provisioning are pending. Implement adapters and observable configuration failure; do not fake sent mail, verified users, or notification delivery. Development mail sink is allowed only under explicit development/test environment and must never expose tokens on public production endpoints.
+The production API uses trusted HTTPS on the VDS IP address while a permanent API domain is pending. Production SMTP sends from `hello@iborcuha.ru`. The live smoke test verified queueing, email delivery, verification, login, and deletion of the temporary account. [Mail setup and verification](MAIL_SETUP.md)
+
+App Store Connect processed iOS 1.0 (2) and assigned it to the owner's internal TestFlight group. Distribution signing includes the production push entitlement. The VDS worker has a dedicated production key for the app's APNs topic. Physical iPhone push delivery remains to be verified. Sandbox delivery requires a separate key. [TestFlight and APNs](TESTFLIGHT.md)
+
+Report delivery and configuration failures accurately. Enable the development mail sink only in an explicit development or test environment and keep verification tokens off public production endpoints.

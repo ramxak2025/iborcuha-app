@@ -2,49 +2,86 @@ import BorcuhaCore
 import SwiftUI
 
 struct ScheduleScreen: View {
+    @Namespace private var daySelection
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title3) private var dayHeight = 73.0
     @State private var sessions = RemoteList<TrainingSession>()
     @State private var selectedDate = Date.now
+    @State private var weekAnchor = Date.now
+    @State private var loadedWeek: Date?
+    @State private var jumpDate = Date.now
+    @State private var calendarOpen = false
     @State private var add = false
     let role: Role
 
-    private var calendar: Calendar { .current }
-    private var interval: DateInterval? { calendar.dateInterval(of: .month, for: selectedDate) }
+    private var calendar: Calendar {
+        var calendar = Calendar.current
+        calendar.firstWeekday = 2
+        return calendar
+    }
 
-    private var rows: [(day: Date, items: [TrainingSession])] {
-        let dated: [(Date, TrainingSession)] = sessions.items.compactMap { item in
-            guard let date = APIDate.parse(item.startsAt),
-                  calendar.isDate(date, equalTo: selectedDate, toGranularity: .month) else { return nil }
-            return (calendar.startOfDay(for: date), item)
+    private var locale: Locale { Locale(identifier: "ru_RU") }
+    private var week: Date { startOfWeek(selectedDate) }
+
+    private var weeks: [Date] {
+        let start = startOfWeek(weekAnchor)
+        return (-52...52).compactMap { calendar.date(byAdding: .weekOfYear, value: $0, to: start) }
+    }
+
+    private var daySessions: [TrainingSession] {
+        sessions.items.filter { session in
+            APIDate.parse(session.startsAt).map { calendar.isDate($0, inSameDayAs: selectedDate) } ?? false
         }
-        let grouped = Dictionary(grouping: dated, by: { $0.0 })
-        return grouped.sorted { $0.key < $1.key }.map { day, entries in
-            (day, entries.map(\.1).sorted { $0.startsAt < $1.startsAt })
-        }
+        .sorted { $0.startsAt < $1.startsAt }
     }
 
     var body: some View {
-        List {
-            Section {
-                DatePicker("Месяц расписания", selection: $selectedDate, displayedComponents: .date)
-                    .environment(\.locale, Locale(identifier: "ru_RU"))
-                    .frame(minHeight: 44)
-            }
-            RemoteRows(source: sessions, emptyTitle: "В этом месяце занятий нет",
-                       emptyDescription: role == .coach ? "Создайте занятие или выберите другой месяц." : "Выберите другой месяц или обновите расписание.",
-                       retry: load) { _ in
-                ForEach(rows, id: \.day) { day in
-                    Section(day.day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "ru_RU")))) {
-                        ForEach(day.items, id: \.id) { item in
-                            NavigationLink {
-                                SessionDetailScreen(session: item, role: role, didChange: load)
-                            } label: { SessionLabel(session: item, role: role) }
+        SportPage {
+            calendarPanel
+            VStack(alignment: .leading, spacing: 12) {
+                SportSectionHeader(scheduleHeading(.dateTime.weekday(.wide).day().month(.wide)))
+                if let error = sessions.error {
+                    ProblemRow(message: error) { Task { await load() } }
+                }
+                if loadedWeek == week && !daySessions.isEmpty {
+                    sessionTimeline
+                } else if sessions.loading || (loadedWeek != week && sessions.error == nil) {
+                    ProgressView("Загрузка расписания…").frame(minHeight: 65)
+                } else if sessions.error == nil {
+                    Text("На этот день занятий нет.")
+                        .foregroundStyle(TrainingStyle.secondaryText)
+                    if let upcoming = nextAvailableSession, let date = APIDate.parse(upcoming.startsAt) {
+                        Button { selectDate(date, animated: true) } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Divider()
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text("Ближайшее занятие")
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "arrow.right").font(.subheadline.weight(.semibold))
+                                }
+                                Text(upcoming.groupName).font(TrainingStyle.display(.title3))
+                                Text("\(sessionDay(upcoming.startsAt)) · \(trainingTime(upcoming.startsAt))")
+                                    .font(.subheadline)
+                                    .foregroundStyle(TrainingStyle.secondaryText)
+                            }
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                    }
+                    if role == .coach {
+                        Button("Добавить занятие", systemImage: "plus") { add = true }
+                            .frame(minHeight: 44)
                     }
                 }
             }
         }
         .navigationTitle(role == .coach ? "Календарь занятий" : "Расписание")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(role == .athlete ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             if role == .coach {
                 ToolbarItem(placement: .primaryAction) {
@@ -54,25 +91,247 @@ struct ScheduleScreen: View {
                 }
             }
         }
+        .sheet(isPresented: $calendarOpen) { dateJump }
         .sheet(isPresented: $add) {
             SessionEditSheet(initialDate: max(selectedDate, .now)) { newSession in
-                if let date = APIDate.parse(newSession.startsAt) { selectedDate = date }
+                if let date = APIDate.parse(newSession.startsAt) { selectDate(date) }
                 await load()
             }
         }
-        .task(id: interval?.start) { await load() }
+        .task(id: week) { await load() }
         .refreshable { await load() }
     }
 
-    private func load() async {
-        let range = interval
-        await sessions.load {
-            try await model.requireClient().sessions(
-                role: role,
-                from: range.map { APIDate.timestamp($0.start) },
-                to: range.map { APIDate.timestamp($0.end.addingTimeInterval(-1)) }
-            )
+    private var nextAvailableSession: TrainingSession? {
+        sessions.items
+            .filter { item in
+                guard item.status == .scheduled, let date = APIDate.parse(item.startsAt) else { return false }
+                return calendar.compare(date, to: selectedDate, toGranularity: .day) == .orderedDescending
+            }
+            .min { $0.startsAt < $1.startsAt }
+    }
+
+    private var calendarPanel: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 0) {
+                Button {
+                    jumpDate = selectedDate
+                    calendarOpen = true
+                } label: {
+                    HStack(spacing: 7) {
+                        Text(scheduleHeading(.dateTime.month(.wide).year()))
+                            .font(TrainingStyle.display(.title2))
+                        Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Выбрать дату")
+                Spacer(minLength: 0)
+                weekButton(offset: -1, title: "Предыдущая неделя", icon: "chevron.left")
+                weekButton(offset: 1, title: "Следующая неделя", icon: "chevron.right")
+            }
+            if typeSize.isAccessibilitySize {
+                HStack {
+                    dayButton(offset: -1, title: "Предыдущий день", icon: "chevron.left")
+                    Spacer(minLength: 2)
+                    Text(selectedDate.formatted(.dateTime.day().month(.wide).locale(locale)))
+                        .font(.headline)
+                    Spacer(minLength: 2)
+                    dayButton(offset: 1, title: "Следующий день", icon: "chevron.right")
+                }
+                .padding(.horizontal, 4)
+                .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+            } else {
+                TabView(selection: Binding(get: { week }, set: { start in showWeek(start) })) {
+                    ForEach(weeks, id: \.self) { start in
+                        weekStrip(start).tag(start)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(height: dayHeight)
+            }
         }
+        .sensoryFeedback(.selection, trigger: calendar.startOfDay(for: selectedDate))
+    }
+
+    private func dayButton(offset: Int, title: String, icon: String) -> some View {
+        Button {
+            if let date = calendar.date(byAdding: .day, value: offset, to: selectedDate) {
+                selectDate(date)
+            }
+        } label: {
+            Image(systemName: icon).frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(title)
+    }
+
+    private func weekStrip(_ start: Date) -> some View {
+        let occupied = Set(sessions.items.compactMap { item -> Date? in
+            guard item.status == .scheduled, let date = APIDate.parse(item.startsAt) else { return nil }
+            return calendar.startOfDay(for: date)
+        })
+        return HStack(spacing: 0) {
+            ForEach(0..<7, id: \.self) { offset in
+                if let date = calendar.date(byAdding: .day, value: offset, to: start) {
+                    let isSelected = calendar.isDate(date, inSameDayAs: selectedDate)
+                    Button {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.85)) {
+                            selectedDate = date
+                        }
+                    } label: {
+                        VStack(spacing: 3) {
+                            Text(date.formatted(.dateTime.weekday(.abbreviated).locale(locale)).uppercased(with: locale))
+                                .font(.caption2.weight(.semibold))
+                            Text(date.formatted(.dateTime.day().locale(locale)))
+                                .font(TrainingStyle.display(.title3).monospacedDigit())
+                            Circle()
+                                .fill(occupied.contains(calendar.startOfDay(for: date))
+                                      ? (isSelected ? TrainingStyle.onPrimary : Color.primary) : .clear)
+                                .frame(width: 5, height: 5)
+                                .accessibilityHidden(true)
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .foregroundStyle(isSelected ? TrainingStyle.onPrimary : Color.primary)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(TrainingStyle.primaryFill)
+                                    .matchedGeometryEffect(id: "selected-day", in: daySelection)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(locale)))
+                    .accessibilityValue(occupied.contains(calendar.startOfDay(for: date)) ? "Есть занятия" : "")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func weekButton(offset: Int, title: String, icon: String) -> some View {
+        Button {
+            if let start = calendar.date(byAdding: .weekOfYear, value: offset, to: week) {
+                showWeek(start, animated: true)
+            }
+        } label: {
+            Image(systemName: icon)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var sessionTimeline: some View {
+        VStack(spacing: 0) {
+            ForEach(daySessions) { item in
+                NavigationLink {
+                    SessionDetailScreen(session: item, role: role, didChange: load)
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(trainingTime(item.startsAt)).font(TrainingStyle.display(.title2))
+                            Text(trainingTime(item.endsAt)).font(.caption).foregroundStyle(TrainingStyle.secondaryText)
+                        }
+                        .monospacedDigit()
+                        .accessibilityLabel("С \(trainingTime(item.startsAt)) до \(trainingTime(item.endsAt))")
+                        Rectangle()
+                            .fill(item.status == .scheduled ? TrainingStyle.action : TrainingStyle.divider)
+                            .frame(width: 2)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(item.groupName).font(.headline)
+                            if role == .athlete { Text(item.coachName).font(.subheadline) }
+                            if !item.location.isEmpty {
+                                Label(item.location, systemImage: "location")
+                                    .font(.subheadline)
+                                    .foregroundStyle(TrainingStyle.secondaryText)
+                            }
+                            if item.status == .cancelled {
+                                Text("Отменено").font(.caption.weight(.semibold)).foregroundStyle(TrainingStyle.secondaryText)
+                            } else if role == .athlete && item.isPresent {
+                                Label("Присутствие отмечено", systemImage: "checkmark.circle")
+                                    .font(.caption.weight(.semibold)).foregroundStyle(TrainingStyle.success)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(TrainingStyle.secondaryText)
+                            .accessibilityHidden(true)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .padding(.vertical, 14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if item.id != daySessions.last?.id { Divider() }
+            }
+        }
+    }
+
+    private var dateJump: some View {
+        NavigationStack {
+            ScrollView {
+                DatePicker("Дата занятия", selection: $jumpDate, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .environment(\.locale, locale)
+                    .environment(\.calendar, calendar)
+                    .padding()
+            }
+            .navigationTitle("Перейти к дате")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { calendarOpen = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") {
+                        selectDate(jumpDate)
+                        calendarOpen = false
+                    }
+                }
+            }
+        }
+    }
+
+    private func scheduleHeading(_ format: Date.FormatStyle) -> String {
+        let value = selectedDate.formatted(format.locale(locale))
+        return value.prefix(1).uppercased() + value.dropFirst()
+    }
+
+    private func startOfWeek(_ date: Date) -> Date {
+        calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? calendar.startOfDay(for: date)
+    }
+
+    private func selectDate(_ date: Date, animated: Bool = false) {
+        withAnimation(animated && !reduceMotion ? .easeOut(duration: 0.22) : nil) {
+            if !weeks.contains(startOfWeek(date)) { weekAnchor = date }
+            selectedDate = date
+        }
+    }
+
+    private func showWeek(_ start: Date, animated: Bool = false) {
+        guard start != week else { return }
+        let dayOffset = calendar.dateComponents([.day], from: week, to: calendar.startOfDay(for: selectedDate)).day ?? 0
+        let date = calendar.date(byAdding: .day, value: dayOffset, to: start) ?? start
+        selectDate(date, animated: animated)
+    }
+
+    private func load() async {
+        let start = week
+        guard let end = calendar.date(byAdding: .weekOfYear, value: 2, to: start) else { return }
+        let loaded = await sessions.load {
+            try await model.requireClient().sessions(role: role, from: APIDate.timestamp(start), to: APIDate.timestamp(end))
+        }
+        if loaded { loadedWeek = start }
     }
 }
 
@@ -117,33 +376,73 @@ struct SessionDetailScreen: View {
     }
 
     var body: some View {
-        List {
-            Section(trainingDate(session.startsAt)) { SessionLabel(session: session, role: role) }
-            if role == .coach {
-                Section("Посещаемость") {
-                    NavigationLink("Список спортсменов", destination: AttendanceRosterScreen(session: session, didChange: didChange))
-                        .frame(minHeight: 44)
-                    if session.status == .scheduled {
-                        Button("Показать QR для отметки", systemImage: "qrcode") { qr = true }
-                            .frame(minHeight: 44)
+        SportPage {
+            SportCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(trainingDate(session.startsAt))
+                        .font(.subheadline)
+                        .foregroundStyle(TrainingStyle.secondaryText)
+                    Text(session.groupName)
+                        .font(TrainingStyle.display(.largeTitle))
+                        .accessibilityAddTraits(.isHeader)
+                    Label("\(trainingTime(session.startsAt))–\(trainingTime(session.endsAt))", systemImage: "clock")
+                        .font(.headline)
+                        .monospacedDigit()
+                    if !session.location.isEmpty {
+                        Label(session.location, systemImage: "location")
+                    }
+                    if role == .athlete {
+                        HStack(spacing: 8) {
+                            InitialsAvatar(name: session.coachName, size: 28)
+                                .accessibilityHidden(true)
+                            Text(session.coachName)
+                        }
+                    }
+                    if session.status == .cancelled {
+                        Label("Занятие отменено", systemImage: "xmark.circle")
+                            .foregroundStyle(TrainingStyle.secondaryText)
+                    } else if role == .athlete && (session.isPresent || checkedIn) {
+                        Label("Присутствие отмечено", systemImage: "checkmark.circle")
+                            .foregroundStyle(TrainingStyle.success)
                     }
                 }
-                if session.status == .scheduled {
-                    Section {
-                        Button("Изменить занятие") { edit = true }.frame(minHeight: 44)
-                        Button("Отменить занятие", role: .destructive) { cancelling = true }.frame(minHeight: 44)
-                        if let error = action.error { ProblemRow(message: error) }
+            }
+            if role == .coach {
+                VStack(alignment: .leading, spacing: 8) {
+                    SportSectionHeader("Посещаемость")
+                    NavigationLink {
+                        AttendanceRosterScreen(session: session, didChange: didChange)
+                    } label: {
+                        Label("Список спортсменов", systemImage: "person.2")
+                    }
+                    .buttonStyle(SportPrimaryButtonStyle())
+                    if session.status == .scheduled {
+                        Button("Показать QR для отметки", systemImage: "qrcode") { qr = true }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                 }
             } else if session.status == .scheduled && !session.isPresent && !checkedIn {
                 Button("Сканировать QR тренировки", systemImage: "qrcode.viewfinder") { scan = true }
-                    .frame(minHeight: 44)
-            } else if checkedIn {
-                StatusText(message: "Присутствие отмечено")
+                    .buttonStyle(SportPrimaryButtonStyle())
             }
+            if let error = action.error { ProblemRow(message: error) }
         }
         .navigationTitle("Тренировка")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if role == .coach && session.status == .scheduled {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Изменить занятие", systemImage: "pencil") { edit = true }
+                        Button("Отменить занятие", systemImage: "xmark.circle", role: .destructive) { cancelling = true }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Действия с занятием")
+                }
+            }
+        }
         .disabled(action.busy)
         .sheet(isPresented: $edit) {
             SessionEditSheet(session: session) { updated in
@@ -173,7 +472,7 @@ struct SessionDetailScreen: View {
     }
 }
 
-private struct SessionEditSheet: View {
+struct SessionEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var groups = RemoteList<TrainingGroup>()

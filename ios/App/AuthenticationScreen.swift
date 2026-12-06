@@ -3,6 +3,8 @@ import SwiftUI
 
 struct AuthenticationScreen: View {
     private enum Stage { case login, register, verify, forgot }
+    private enum Field { case name, email, password }
+    @FocusState private var focus: Field?
 
     @Environment(AppModel.self) private var model
     @State private var stage: Stage = .login
@@ -30,8 +32,8 @@ struct AuthenticationScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     brand
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    VStack(alignment: .leading, spacing: 13) {
+                        Text(title).font(TrainingStyle.display).accessibilityAddTraits(.isHeader)
                         if let status = status ?? model.authNotice { Text(status).foregroundStyle(.secondary) }
                         if let error = action.error {
                             ProblemRow(message: error)
@@ -49,31 +51,59 @@ struct AuthenticationScreen: View {
                                 .foregroundStyle(.secondary)
                         }
                         if stage == .register {
-                            TextField("Имя", text: $name)
-                                .textContentType(.name)
-                                .authField()
+                            input("Имя") {
+                                TextField("Имя", text: $name)
+                                    .textContentType(.name)
+                                    .focused($focus, equals: .name)
+                                    .submitLabel(.next)
+                                    .onSubmit { focus = .email }
+                                    .authField(focused: focus == .name)
+                            }
                         }
                         if stage != .verify {
-                            TextField("Электронная почта", text: $email)
-                                .textContentType(.emailAddress)
-                                .keyboardType(.emailAddress)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .authField()
+                            input("Электронная почта") {
+                                TextField("name@example.com", text: $email)
+                                    .accessibilityLabel("Электронная почта")
+                                    .textContentType(stage == .login ? .username : .emailAddress)
+                                    .keyboardType(.emailAddress)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .focused($focus, equals: .email)
+                                    .submitLabel(stage == .forgot ? .go : .next)
+                                    .onSubmit {
+                                        if stage == .forgot { submitFromKeyboard() } else { focus = .password }
+                                    }
+                                    .authField(focused: focus == .email)
+                            }
                         }
                         if stage == .login || stage == .register {
-                            SecureField(stage == .register ? "Пароль от 10 символов" : "Пароль", text: $password)
-                                .textContentType(stage == .register ? .newPassword : .password)
-                                .authField()
+                            input("Пароль") {
+                                SecureField(stage == .register ? "От 10 символов" : "Ваш пароль", text: $password)
+                                    .accessibilityLabel("Пароль")
+                                    .textContentType(stage == .register ? .newPassword : .password)
+                                    .focused($focus, equals: .password)
+                                    .submitLabel(.go)
+                                    .onSubmit { submitFromKeyboard() }
+                                    .authField(focused: focus == .password)
+                            }
                         }
                         if stage == .register {
                             Toggle("Включить режим тренера", isOn: $coach)
                                 .frame(minHeight: 44)
                         }
-                        MutationButton(title: primaryTitle, state: action, disabled: !valid || model.client == nil, operation: submit)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                        secondaryActions
+                        Button {
+                            submitFromKeyboard()
+                        } label: {
+                            if action.busy {
+                                ProgressView()
+                            } else {
+                                Text(primaryTitle)
+                            }
+                        }
+                        .buttonStyle(SportPrimaryButtonStyle())
+                        .disabled(!valid || model.client == nil)
+                        .accessibilityLabel(primaryTitle)
+                        secondaryActions.buttonStyle(TrainingTextButtonStyle())
                     }
                     .disabled(action.busy)
                 }
@@ -82,6 +112,7 @@ struct AuthenticationScreen: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .background(TrainingStyle.canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
         }
         .task {
@@ -105,22 +136,24 @@ struct AuthenticationScreen: View {
     }
 
     private var brand: some View {
-        HStack(spacing: 12) {
-            Image("BrandMark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 38, height: 38)
-                .foregroundStyle(.white)
+        BrandSignature(large: stage == .login || stage == .register)
+            .padding(.vertical, 4)
+    }
+
+    private func input<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(TrainingStyle.secondaryText)
                 .accessibilityHidden(true)
-            Text("iBorcuha")
-                .font(TrainingStyle.display)
-                .italic()
-                .accessibilityAddTraits(.isHeader)
+            control()
         }
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(22)
-        .background(TrainingStyle.ink, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func submitFromKeyboard() {
+        guard valid, model.client != nil, !action.busy else { return }
+        focus = nil
+        Task { await action.run(submit) }
     }
 
     private var title: String {
@@ -171,6 +204,7 @@ struct AuthenticationScreen: View {
 
     private func change(to next: Stage) {
         stage = next
+        focus = nil
         password = ""
         status = nil
         model.authNotice = nil
@@ -284,13 +318,15 @@ struct AuthLinkSheet: View {
 }
 
 private extension View {
-    func authField() -> some View {
-        padding(.horizontal, 12)
-            .frame(minHeight: 48)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+    func authField(focused: Bool) -> some View {
+        padding(.horizontal, 13)
+            .padding(.vertical, 10)
+            .frame(minHeight: 50)
+            .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
+                    .strokeBorder(focused ? TrainingStyle.action : TrainingStyle.divider, lineWidth: 1)
+                    .allowsHitTesting(false)
             }
     }
 }

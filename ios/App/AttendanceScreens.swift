@@ -4,12 +4,18 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct AttendanceRosterScreen: View {
+    private struct UnconfirmedMark {
+        let present: Bool
+        let message: String
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var roster = RemoteList<AttendanceMember>()
     @State private var updates: [String: AttendanceMember] = [:]
-    @State private var action = ActionState()
-    @State private var currentAthlete: String?
+    @State private var pending: Set<String> = []
+    @State private var failures: [String: UnconfirmedMark] = [:]
+    @State private var revision = 0
     @State private var feedback = 0
     @State private var qr = false
     let session: TrainingSession
@@ -18,69 +24,19 @@ struct AttendanceRosterScreen: View {
     private var members: [AttendanceMember] { roster.items.map { updates[$0.athleteId] ?? $0 } }
 
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(session.groupName).font(.headline)
-                    Text("\(trainingDate(session.startsAt)) · \(trainingTime(session.startsAt))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-                LabeledContent("Присутствуют", value: "\(members.filter(\.present).count) из \(members.count)")
-                    .monospacedDigit()
-                if session.status == .scheduled {
-                    Button("Показать QR", systemImage: "qrcode") { qr = true }.frame(minHeight: 44)
-                } else {
-                    Text("Занятие отменено.").foregroundStyle(.secondary)
-                }
-                if let error = action.error { ProblemRow(message: error) }
-            }
-            Section("Спортсмены") {
+        SportPage {
+            summary
+            VStack(alignment: .leading, spacing: 10) {
+                SportSectionHeader("Спортсмены")
                 RemoteRows(source: roster, emptyTitle: "В группе пока нет спортсменов",
                            emptyDescription: "Добавьте участников в разделе «Команда».", retry: load) { _ in
-                    ForEach(members, id: \.athleteId) { member in
-                        Button {
-                            Task {
-                                await action.run {
-                                    currentAthlete = member.athleteId
-                                    defer { currentAthlete = nil }
-                                    let result = try await model.requireClient().setAttendance(
-                                        sessionId: session.id, athleteId: member.athleteId, present: !member.present
-                                    )
-                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                                        updates[member.athleteId] = result
-                                    }
-                                    feedback += 1
-                                    await didChange()
-                                }
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(members, id: \.athleteId) { member in
+                            athleteRow(member)
+                            if member.athleteId != members.last?.athleteId {
+                                Divider().overlay(TrainingStyle.divider)
                             }
-                        } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(member.name).font(.headline)
-                                    if let remaining = member.remainingVisits {
-                                        Text("Остаток посещений: \(remaining)")
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                if currentAthlete == member.athleteId {
-                                    ProgressView()
-                                } else {
-                                    Image(systemName: member.present ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(member.present ? TrainingStyle.action : Color.secondary)
-                                        .font(.title3)
-                                }
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(member.present ? "Присутствует" : "Не отмечен")
-                        .accessibilityHint(session.status == .cancelled ? "" : (member.present ? "Снять отметку" : "Отметить присутствие"))
-                        .disabled(action.busy || session.status == .cancelled)
                     }
                 }
             }
@@ -92,15 +48,136 @@ struct AttendanceRosterScreen: View {
         }
         .sensoryFeedback(.selection, trigger: feedback)
         .task { await load() }
-        .refreshable { if !action.busy { await load() } }
+        .refreshable { await load() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            if !action.busy { Task { await load() } }
+            Task { await load() }
+        }
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(session.groupName)
+                .font(TrainingStyle.display(.largeTitle))
+                .accessibilityAddTraits(.isHeader)
+            Text("\(sessionDay(session.startsAt)) · \(trainingTime(session.startsAt))")
+                .font(.subheadline)
+                .foregroundStyle(TrainingStyle.secondaryText)
+            Divider()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { rosterControls }
+                VStack(alignment: .leading, spacing: 6) { rosterControls }
+            }
+        }
+    }
+
+    @ViewBuilder private var rosterControls: some View {
+        if roster.loaded {
+            let present = members.filter(\.present).count
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text("\(present) / \(members.count)")
+                    .font(TrainingStyle.display(.title2).monospacedDigit())
+                    .contentTransition(.numericText())
+                Text("в зале").font(.subheadline)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Присутствуют: \(present) из \(members.count)")
+            .accessibilityAddTraits(.updatesFrequently)
+        }
+        if session.status == .scheduled {
+            Button("Показать QR", systemImage: "qrcode") { qr = true }
+                .buttonStyle(TrainingTextButtonStyle())
+        } else {
+            Label("Занятие отменено", systemImage: "calendar.badge.exclamationmark")
+                .foregroundStyle(TrainingStyle.secondaryText)
+        }
+    }
+
+    private func athleteRow(_ member: AttendanceMember) -> some View {
+        let working = pending.contains(member.athleteId)
+        return VStack(alignment: .leading, spacing: 4) {
+            Button {
+                Task { await change(member) }
+            } label: {
+                HStack(spacing: 10) {
+                    InitialsAvatar(name: member.name)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(member.name).font(.headline)
+                        if let remaining = member.remainingVisits {
+                            Text("Остаток посещений: \(remaining)")
+                                .font(.subheadline)
+                                .foregroundStyle(TrainingStyle.secondaryText)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Group {
+                        if working {
+                            ProgressView()
+                        } else {
+                            Image(systemName: member.present ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(member.present ? TrainingStyle.success : TrainingStyle.secondaryText)
+                                .font(.title2)
+                                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        }
+                    }
+                    .frame(minWidth: 32, minHeight: 44)
+                    .accessibilityHidden(true)
+                }
+                .padding(.vertical, 7)
+                .frame(minHeight: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(working ? "Сохраняется" : (member.present ? "Присутствует" : "Не отмечен"))
+            .accessibilityHint(session.status == .cancelled ? "" : (member.present ? "Снять отметку" : "Отметить присутствие"))
+            .disabled(working || session.status == .cancelled)
+            if let failure = failures[member.athleteId] {
+                ProblemRow(message: failure.message)
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func change(_ member: AttendanceMember) async {
+        let id = member.athleteId
+        guard session.status == .scheduled, !pending.contains(id),
+              let current = members.first(where: { $0.athleteId == id }),
+              current.present == member.present else { return }
+        let intended = !current.present
+        revision += 1
+        pending.insert(id)
+        failures[id] = nil
+        do {
+            let committed = try await model.requireClient().setAttendance(
+                sessionId: session.id, athleteId: id, present: intended
+            )
+            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.83)) {
+                updates[id] = committed
+                pending.remove(id)
+            }
+            feedback += 1
+        } catch {
+            pending.remove(id)
+            failures[id] = UnconfirmedMark(present: intended, message: readableError(error))
+        }
+        if pending.isEmpty {
+            // A transport failure can follow a commit. Reconcile against the server.
+            if !failures.isEmpty { await load() }
+            await didChange()
         }
     }
 
     private func load() async {
-        await roster.load { try await model.requireClient().attendance(sessionId: session.id) }
-        if roster.error == nil && !action.busy && !Task.isCancelled { updates = [:] }
+        guard pending.isEmpty else { return }
+        let startedAt = revision
+        let accepted = await roster.load { try await model.requireClient().attendance(sessionId: session.id) }
+        guard accepted, startedAt == revision, pending.isEmpty else { return }
+        updates = [:]
+        let currentMarks = Dictionary(roster.items.map { ($0.athleteId, $0.present) }, uniquingKeysWith: { _, latest in latest })
+        failures = failures.filter { id, failure in
+            guard let committed = currentMarks[id] else { return false }
+            return committed != failure.present
+        }
     }
 }
 
@@ -232,6 +309,7 @@ struct CheckInScreen: View {
                 .frame(minHeight: 44)
             }
         }
+        .sensoryFeedback(.success, trigger: success)
         .task { await requestCamera() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if camera == .denied { Task { await requestCamera() } }

@@ -8,37 +8,139 @@ struct TeamScreen: View {
     @State private var create = false
     @State private var invite = false
 
+    private enum SectionMode: String, CaseIterable, Identifiable {
+        case groups = "Группы"
+        case athletes = "Спортсмены"
+        var id: Self { self }
+    }
+
+    @State private var section = SectionMode.groups
+    @State private var query = ""
+    @State private var editGroup: TrainingGroup?
+    @State private var inviteGroup: TrainingGroup?
+
     var body: some View {
-        List {
-            Section("Группы") {
-                RemoteRows(source: groups, emptyTitle: "Пока нет групп",
-                           emptyDescription: "Укажите вид спорта, зал и обычное расписание.", retry: loadGroups) { items in
-                    ForEach(items, id: \.id) { group in
-                        NavigationLink { GroupDetailScreen(group: group, didChange: load) } label: { GroupLabel(group: group) }
+        SportPage {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Picker("Показывать", selection: $section) {
+                        ForEach(SectionMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
                     }
+                    .pickerStyle(.segmented)
+                    NavigationLink { ScheduleScreen(role: .coach) } label: {
+                        Image(systemName: "calendar")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Календарь занятий")
                 }
-                Button("Создать группу", systemImage: "plus") { create = true }.frame(minHeight: 44)
-                NavigationLink("Календарь занятий", destination: ScheduleScreen(role: .coach)).frame(minHeight: 44)
+                if !query.isEmpty || !groups.items.isEmpty || !athletes.items.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(TrainingStyle.secondaryText)
+                        TextField("Поиск по команде", text: $query)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .frame(minHeight: 44)
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(TrainingStyle.secondaryText)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Очистить поиск")
+                        }
+                    }
+                    .padding(.leading, 12)
+                    .padding(.trailing, 4)
+                    .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+                }
             }
-            Section("Спортсмены") {
-                RemoteRows(source: athletes, emptyTitle: "Пока нет спортсменов",
-                           emptyDescription: "Отправьте спортсмену приглашение в команду.", retry: loadAthletes) { items in
-                    ForEach(items, id: \.id) { athlete in
-                        NavigationLink {
-                            AthleteDetailScreen(athlete: athlete, groups: groups.items, didChange: load)
-                        } label: {
-                            AthleteLabel(athlete: athlete)
+            if section == .groups { groupRows } else { athleteRows }
+        }
+        .navigationTitle("Команда")
+        .toolbar(.hidden, for: .navigationBar)
+        .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $create) { GroupEditSheet { _ in await loadGroups() } }
+        .sheet(isPresented: $invite, onDismiss: { Task { await loadAthletes() } }) { InvitationSheet() }
+        .sheet(item: $editGroup) { group in GroupEditSheet(group: group) { _ in await loadGroups() } }
+        .sheet(item: $inviteGroup, onDismiss: { Task { await load() } }) { group in
+            InvitationSheet(groupId: group.id)
+        }
+        .sensoryFeedback(.selection, trigger: section)
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private var groupRows: some View {
+        let visible = groups.items.filter { matches($0.name, $0.sport, $0.location) }
+        return VStack(alignment: .leading, spacing: 4) {
+            sectionHeader(count: groups.loaded ? visible.count : nil, action: "Создать группу") { create = true }
+            RemoteRows(source: groups, emptyTitle: "Пока нет групп",
+                       emptyDescription: "Для создания группы нужны название и вид спорта.", retry: loadGroups) { _ in
+                if visible.isEmpty {
+                    EmptyRow(title: "Группы не найдены", description: "Попробуйте другое название или вид спорта.")
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(visible) { group in
+                            NavigationLink { GroupDetailScreen(group: group, didChange: load) } label: {
+                                SportRow { GroupLabel(group: group) }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Изменить группу", systemImage: "pencil") { editGroup = group }
+                                Button("Пригласить в группу", systemImage: "person.badge.plus") { inviteGroup = group }
+                            }
+                            if group.id != visible.last?.id { Divider().overlay(TrainingStyle.divider) }
                         }
                     }
                 }
-                Button("Пригласить в команду", systemImage: "person.badge.plus") { invite = true }.frame(minHeight: 44)
             }
         }
-        .navigationTitle("Команда")
-        .sheet(isPresented: $create) { GroupEditSheet { _ in await loadGroups() } }
-        .sheet(isPresented: $invite, onDismiss: { Task { await loadAthletes() } }) { InvitationSheet() }
-        .task { await load() }
-        .refreshable { await load() }
+    }
+
+    private var athleteRows: some View {
+        let visible = athletes.items.filter { matches($0.name, $0.email) }
+        return VStack(alignment: .leading, spacing: 4) {
+            sectionHeader(count: athletes.loaded ? visible.count : nil, action: "Пригласить в команду") { invite = true }
+            RemoteRows(source: athletes, emptyTitle: "Пока нет спортсменов",
+                       emptyDescription: "Отправьте спортсмену приглашение в команду.", retry: loadAthletes) { _ in
+                if visible.isEmpty {
+                    EmptyRow(title: "Спортсмены не найдены", description: "Попробуйте другое имя или адрес почты.")
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(visible) { athlete in
+                            NavigationLink {
+                                AthleteDetailScreen(athlete: athlete, groups: groups.items, didChange: load)
+                            } label: {
+                                SportRow { AthleteLabel(athlete: athlete) }
+                            }
+                            .buttonStyle(.plain)
+                            if athlete.id != visible.last?.id { Divider().overlay(TrainingStyle.divider) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func sectionHeader(count: Int?, action: String, perform: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            if let count {
+                Text(query.trimmed.isEmpty ? "Всего \(count)" : "Найдено \(count)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(TrainingStyle.secondaryText)
+            }
+            Spacer(minLength: 4)
+            Button(action, systemImage: "plus", action: perform)
+                .buttonStyle(TrainingTextButtonStyle())
+        }
+    }
+
+    private func matches(_ values: String...) -> Bool {
+        let term = query.trimmed
+        return term.isEmpty || values.contains { $0.localizedStandardContains(term) }
     }
 
     private func load() async {
@@ -55,16 +157,23 @@ struct GroupLabel: View {
     let group: TrainingGroup
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(group.name).font(.headline)
-            Text(group.sport).foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(group.name).font(.headline)
+                let sport = group.name.localizedStandardContains(group.sport) ? "" : group.sport
+                let detail = [sport, group.location].filter { !$0.isEmpty }.joined(separator: " · ")
+                if !detail.isEmpty {
+                    Text(detail).font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
+                }
+            }
+            Spacer(minLength: 4)
             Label("\(group.memberCount)", systemImage: "person.2")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(TrainingStyle.secondaryText)
                 .accessibilityLabel("Спортсменов: \(group.memberCount)")
         }
-        .padding(.vertical, 6)
-        .frame(minHeight: 44, alignment: .leading)
+        .padding(.vertical, 10)
+        .frame(minHeight: 58, alignment: .leading)
     }
 }
 
@@ -72,12 +181,15 @@ private struct AthleteLabel: View {
     let athlete: AthleteSummary
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(athlete.name).font(.headline)
-            Text(athlete.email).font(.subheadline).foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 10) {
+            InitialsAvatar(name: athlete.name)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(athlete.name).font(.headline)
+                Text(athlete.email).font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
+            }
         }
-        .padding(.vertical, 6)
-        .frame(minHeight: 44, alignment: .leading)
+        .padding(.vertical, 7)
+        .frame(minHeight: 52, alignment: .leading)
     }
 }
 
@@ -129,6 +241,8 @@ struct GroupDetailScreen: View {
                 if let error = action.error { ProblemRow(message: error) }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(TrainingStyle.canvas)
         .navigationTitle(group.name)
         .navigationBarTitleDisplayMode(.inline)
         .disabled(action.busy)
@@ -178,7 +292,7 @@ struct GroupDetailScreen: View {
     private func load() async { await members.load { try await model.requireClient().athletes(groupId: group.id) } }
 }
 
-private struct GroupEditSheet: View {
+struct GroupEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var name: String
@@ -201,10 +315,16 @@ private struct GroupEditSheet: View {
     var body: some View {
         EditSheet(title: group == nil ? "Новая группа" : "Изменить группу", action: action) {
             Section {
-                TextField("Название группы", text: $name).frame(minHeight: 44)
-                TextField("Вид спорта", text: $sport).frame(minHeight: 44)
-                TextField("Зал или адрес", text: $place).frame(minHeight: 44)
-                TextField("Обычное расписание", text: $usualTime, axis: .vertical).frame(minHeight: 44)
+                groupField("Название группы", text: $name, example: "Например, вечерняя группа")
+                groupField("Вид спорта", text: $sport, example: "Например, грэпплинг")
+            } header: {
+                Text("Обязательно").foregroundStyle(TrainingStyle.secondaryText)
+            }
+            Section {
+                groupField("Зал или адрес", text: $place, example: "Например, большой зал", optional: true)
+                groupField("Обычное расписание", text: $usualTime, example: "Например, пн и ср в 19:00", optional: true, axis: .vertical)
+            } header: {
+                Text("Необязательно").foregroundStyle(TrainingStyle.secondaryText)
             }
             if let error = action.error { ProblemRow(message: error) }
             MutationButton(title: "Сохранить группу", state: action, disabled: name.trimmed.isEmpty || sport.trimmed.isEmpty) {
@@ -219,6 +339,23 @@ private struct GroupEditSheet: View {
                 dismiss()
             }
         }
+    }
+
+    private func groupField(
+        _ title: String, text: Binding<String>, example: String,
+        optional: Bool = false, axis: Axis = .horizontal
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .accessibilityHidden(true)
+            TextField(title, text: text, prompt: Text(example).foregroundStyle(TrainingStyle.secondaryText), axis: axis)
+                .accessibilityLabel(optional ? "\(title), необязательно" : "\(title), обязательно")
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .padding(.vertical, 3)
     }
 }
 
@@ -308,6 +445,8 @@ private struct AthleteDetailScreen: View {
                 if let error = action.error { ProblemRow(message: error) }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(TrainingStyle.canvas)
         .navigationTitle(athlete.name)
         .navigationBarTitleDisplayMode(.inline)
         .disabled(action.busy)
@@ -327,7 +466,7 @@ private struct AthleteDetailScreen: View {
     }
 }
 
-private struct InvitationSheet: View {
+struct InvitationSheet: View {
     @Environment(AppModel.self) private var model
     @State private var invite: Invitation?
     @State private var action = ActionState()

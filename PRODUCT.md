@@ -32,13 +32,19 @@ Athletes and martial-arts coaches. One account may be both. Athletes are indepen
 
 Name: iBorcuha. User explicitly requested UFC / ADCC / BJJ visual energy: disciplined combat-sport typography, decisive hierarchy and athletic intensity. Use an original identity; no implied affiliation or copied organization logos.
 
+On 6 December 2026 the user rejected the first implementation as visually boring and requested a substantially more contemporary, impressive, interactive native experience. The original form-heavy light layout is now an anti-reference, not a visual authority. The approved functions and five-tab navigation remain. User explicitly authorizes delivery to an internal TestFlight group.
+
+The user subsequently required UX/UI design and implementation exclusively by Astra Max and a craft level comparable to leading international apps. The first redesign implementation by Sol is a draft for the new Astra Max design owner to reconsider, not an approved visual target.
+
+The user supplied the iBorcuha logo, requested purple as the app's visual identity, and asked to remove duplicate large headings from the root tabs.
+
 ## Operating Context
 
 Quick phone interactions around training sessions; coaches take attendance and record payments. Athletes consult schedules and check in. Fast first rendering and large touch targets matter. Server provisioned by user on Beget; credentials stay outside source control and logs.
 
 ## Evidence on Hand
 
-Legacy repository audited at main commit 12ff85d4b2904af2a0639dc6664d5f41f63e1ee6. Legacy app contained global unscoped data fetches; do not port that API design. VDS was empty when inspected. Real domain, SMTP sender, and Apple signing/APNs credentials are pending user input. Test fixtures must be isolated and explicitly labeled.
+Legacy repository audited at main commit 12ff85d4b2904af2a0639dc6664d5f41f63e1ee6. Legacy app contained global unscoped data fetches; do not port that API design. VDS was empty when inspected. Production SMTP uses hello@iborcuha.ru. The live registration check covered queueing, email delivery, verification, login, and deletion of the temporary account. The production API uses trusted HTTPS on its IP address. App Store Connect accepted iOS 1.0 (2) for the owner's internal TestFlight group. Push signing and the production APNs key are configured. Physical iPhone push delivery remains to be verified. Test fixtures must be isolated and explicitly labeled. [Mail verification](docs/MAIL_SETUP.md) · [TestFlight delivery](docs/TESTFLIGHT.md)
 
 ## Product Principles
 

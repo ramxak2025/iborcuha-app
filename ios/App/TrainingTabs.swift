@@ -10,7 +10,9 @@ struct TrainingTabs: View {
     var body: some View {
         TabView(selection: $selected) {
             Tab("Главная", systemImage: "house", value: .home) {
-                NavigationStack { TrainingHome(role: model.role) }
+                NavigationStack {
+                    TrainingHome(role: model.role, showSchedule: { selected = .schedule }, showProgress: { selected = .progress })
+                }
                     .id(model.role)
             }
             if model.role == .athlete {
@@ -24,12 +26,7 @@ struct TrainingTabs: View {
             }
             Tab("Турниры", systemImage: "trophy", value: .tournaments) {
                 NavigationStack {
-                    ContentUnavailableView(
-                        "Турниры ещё недоступны",
-                        systemImage: "trophy",
-                        description: Text("Здесь появится раздел соревнований.")
-                    )
-                    .navigationTitle("Турниры")
+                    TournamentPlaceholder().toolbar(.hidden, for: .navigationBar)
                 }
             }
             if model.role == .coach {
@@ -58,6 +55,9 @@ struct TrainingTabs: View {
 }
 
 struct TrainingHome: View {
+    @Namespace private var sessionTransition
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model
     @State private var sessions = RemoteList<TrainingSession>()
     @State private var groups = RemoteList<TrainingGroup>()
@@ -66,102 +66,70 @@ struct TrainingHome: View {
     @State private var profile = false
     @State private var scan = false
     @State private var join = false
+    @State private var invite = false
+    @State private var payment = false
+    @State private var coachPlans = RemoteList<Membership>()
+    @State private var connections = RemoteList<CoachConnection>()
+    @State private var createGroup = false
+    @State private var createSession = false
     let role: Role
+    let showSchedule: () -> Void
+    let showProgress: () -> Void
+
+    private var needsGroup: Bool {
+        role == .coach && groups.loaded && groups.error == nil && groups.items.isEmpty
+    }
+
+    private var independentAthlete: Bool {
+        role == .athlete && connections.loaded && connections.error == nil && connections.items.isEmpty
+    }
 
     private var nextSession: TrainingSession? {
         sessions.items.filter {
             $0.status == .scheduled && (APIDate.parse($0.endsAt) ?? .distantPast) >= .now
         }
-        .min { $0.startsAt < $1.startsAt }
+        .min { (APIDate.parse($0.startsAt) ?? .distantFuture) < (APIDate.parse($1.startsAt) ?? .distantFuture) }
     }
 
     var body: some View {
-        List {
-            if let account = model.account {
-                identity(account.name)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 5, bottom: 4, trailing: 5))
-            }
-            Section("Ближайшая тренировка") {
-                if let error = sessions.error { ProblemRow(message: error) { Task { await loadSessions() } } }
-                if let session = nextSession {
-                    sessionFeature(session)
-                } else if sessions.loading && !sessions.loaded {
-                    ProgressView("Загрузка расписания…")
-                } else if sessions.loaded && sessions.error == nil {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text("Пока без тренировок")
-                            .font(.system(.title2, weight: .black).width(.condensed))
-                            .accessibilityAddTraits(.isHeader)
-                        Text(role == .coach ? "Создайте занятие для группы в календаре." : "Тренировка появится здесь, когда тренер добавит её в расписание.")
-                            .foregroundStyle(.secondary)
-                        if role == .athlete {
-                            Button("Подключить тренера", systemImage: "person.badge.plus") { join = true }
-                                .frame(minHeight: 44, alignment: .leading)
-                        } else {
-                            NavigationLink("Открыть календарь") { ScheduleScreen(role: .coach) }
-                                .frame(minHeight: 44, alignment: .leading)
-                        }
+        SportPage {
+            HStack(spacing: 12) {
+                if typeSize.isAccessibilitySize {
+                    BrandLogo(size: 43)
+                } else {
+                    BrandSignature()
+                }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let name = model.account?.name {
+                        Text(name).font(.subheadline.weight(.semibold))
                     }
-                    .padding(.vertical, 9)
+                    Text(role == .coach ? "Тренер" : "Спортсмен")
+                        .font(.caption)
+                        .foregroundStyle(TrainingStyle.secondaryText)
                 }
-                if role == .athlete && nextSession == nil {
-                    Button("Сканировать QR тренировки", systemImage: "qrcode.viewfinder") { scan = true }
-                        .frame(minHeight: 44, alignment: .leading)
-                }
-            }
-            if role == .coach {
-                Section("Группы") {
-                    RemoteRows(source: groups, emptyTitle: "Пока нет групп",
-                               emptyDescription: "Добавьте первую группу в разделе «Команда».", retry: loadGroups) { items in
-                        ForEach(items.prefix(3), id: \.id) { group in
-                            NavigationLink { GroupDetailScreen(group: group, didChange: loadGroups) } label: { GroupLabel(group: group) }
-                        }
-                    }
-                    NavigationLink("Календарь занятий", destination: ScheduleScreen(role: .coach))
-                        .frame(minHeight: 44)
-                }
-            } else {
-                Section("Абонементы") {
-                    RemoteRows(source: plans, emptyTitle: "Пока нет абонементов",
-                               emptyDescription: "Здесь появятся абонементы, которые выдаст тренер.", retry: loadPlans) { items in
-                        ForEach(items.prefix(3), id: \.id) { item in
-                            MembershipLabel(membership: item, role: .athlete)
-                        }
-                    }
-                    NavigationLink("Абонементы и история оплат", destination: FinanceScreen(role: .athlete))
-                        .frame(minHeight: 44)
-                    NavigationLink("Мои тренеры", destination: ConnectionsScreen())
-                        .frame(minHeight: 44)
-                }
-            }
-            Section("Объявления") {
-                RemoteRows(source: announcements, emptyTitle: "Пока нет объявлений",
-                           emptyDescription: role == .coach ? "Сообщения для групп появятся здесь." : "Здесь будут сообщения от тренеров.",
-                           retry: loadAnnouncements) { items in
-                    ForEach(items.prefix(2), id: \.id) { item in
-                        NavigationLink {
-                            AnnouncementDetail(item: item, role: role, didChange: loadAnnouncements)
-                        } label: { AnnouncementLabel(item: item, role: role) }
-                    }
-                }
-                NavigationLink("Все объявления", destination: AnnouncementsScreen(role: role))
-                    .frame(minHeight: 44)
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle("Главная")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
                 Button { profile = true } label: {
-                    Image(systemName: "person.crop.circle")
-                        .font(.title2)
+                    InitialsAvatar(name: model.account?.name ?? "", size: 40)
                         .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Профиль")
             }
+            .padding(.top, 5)
+            VStack(alignment: .leading, spacing: 4) {
+                nextTraining
+                quickActions
+            }
+            if role == .coach {
+                if !needsGroup || nextSession != nil { groupSection }
+            } else {
+                membershipSection
+            }
+            announcementsSection
         }
+        .navigationTitle("Главная")
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $profile, onDismiss: { Task { await load() } }) { ProfileScreen() }
         .sheet(isPresented: $scan, onDismiss: { Task { await loadSessions(); await loadPlans() } }) {
             CheckInScreen()
@@ -172,6 +140,10 @@ struct TrainingHome: View {
         }) {
             JoinCoachSheet(initialCode: model.pendingInvitation ?? "") {}
         }
+        .sheet(isPresented: $createGroup) { GroupEditSheet { _ in await load() } }
+        .sheet(isPresented: $createSession) { SessionEditSheet { _ in await load() } }
+        .sheet(isPresented: $invite, onDismiss: { Task { await loadGroups() } }) { InvitationSheet() }
+        .sheet(isPresented: $payment) { PaymentEditSheet(memberships: coachPlans.items, onSave: loadCoachPlans) }
         .task {
             if role == .athlete && model.pendingInvitation != nil { join = true }
             await load()
@@ -182,83 +154,359 @@ struct TrainingHome: View {
         .refreshable { await load() }
     }
 
-    private func identity(_ name: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.title3.weight(.bold))
-            Text(role == .coach ? "Режим тренера" : "Режим спортсмена")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+    @ViewBuilder private var nextTraining: some View {
+        if let error = sessions.error {
+            ProblemRow(message: error) { Task { await loadSessions() } }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func sessionFeature(_ session: TrainingSession) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    timeLabel(session)
-                    Text(trainingDate(session.startsAt)).font(.subheadline.weight(.medium))
-                }
-                VStack(alignment: .leading) {
-                    timeLabel(session)
-                    Text(trainingDate(session.startsAt)).font(.subheadline.weight(.medium))
-                }
-            }
-            Text(session.groupName).font(.headline)
-            if role == .athlete {
-                Text(session.coachName).font(.subheadline)
-            }
-            if !session.location.isEmpty {
-                Label(session.location, systemImage: "location")
-                    .font(.subheadline)
-            }
-            if role == .coach {
+        if let session = nextSession {
+            TrainingPoster {
                 NavigationLink {
-                    AttendanceRosterScreen(session: session, didChange: loadSessions)
+                    SessionDetailScreen(session: session, role: role, didChange: load)
+                        .trainingZoom(id: session.id, in: sessionTransition, enabled: !reduceMotion)
                 } label: {
-                    Text("Открыть посещаемость")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 15) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(sessionDay(session.startsAt))
+                                .font(.subheadline.weight(.bold))
+                            Spacer(minLength: 4)
+                            Image(systemName: "arrow.up.right")
+                                .font(.headline.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(session.groupName)
+                            .font(TrainingStyle.display(size: 47, relativeTo: .largeTitle))
+                            .lineSpacing(-3)
+                            .accessibilityAddTraits(.isHeader)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("\(trainingTime(session.startsAt))–\(trainingTime(session.endsAt))")
+                                .font(.headline.monospacedDigit())
+                            if !session.location.isEmpty {
+                                Label(session.location, systemImage: "mappin")
+                                    .font(.subheadline)
+                            }
+                            if role == .athlete {
+                                Label(session.coachName, systemImage: "person")
+                                    .font(.subheadline)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .matchedTransitionSource(id: session.id, in: sessionTransition)
                 }
-            } else if session.isPresent {
-                Label("Присутствие отмечено", systemImage: "checkmark.circle")
-                    .font(.subheadline)
+                .buttonStyle(.plain)
+                .accessibilityHint("Подробности ближайшей тренировки")
+                if role == .coach {
+                    NavigationLink {
+                        AttendanceRosterScreen(session: session, didChange: loadSessions)
+                    } label: {
+                        PosterAction(title: "Отметить спортсменов", symbol: "checklist")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Отметить спортсменов, посещаемость")
+                } else if session.isPresent {
+                    Label("Присутствие отмечено", systemImage: "checkmark.circle.fill")
+                        .font(.headline)
+                        .frame(minHeight: 44)
+                } else {
+                    Button { scan = true } label: {
+                        PosterAction(title: "Сканировать QR", symbol: "qrcode.viewfinder")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else if sessions.loading && !sessions.loaded {
+            ProgressView("Загрузка расписания…")
+                .frame(maxWidth: .infinity, minHeight: 100)
+        } else if sessions.loaded && sessions.error == nil {
+            if (role == .coach && !groups.loaded && groups.error == nil) ||
+                (role == .athlete && !connections.loaded && connections.error == nil) {
+                ProgressView("Загрузка…").frame(maxWidth: .infinity, minHeight: 100)
             } else {
-                Button {
-                    scan = true
-                } label: {
-                    Label("Сканировать QR", systemImage: "qrcode.viewfinder")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44, alignment: .leading)
+                TrainingPoster {
+                    if needsGroup {
+                        emptyTrainingText("Первая группа", detail: "Укажите название и вид спорта. Зал и расписание можно добавить позже.")
+                        Button { createGroup = true } label: {
+                            PosterAction(title: "Создать группу", symbol: "person.2")
+                        }
+                    } else if role == .coach {
+                        emptyTrainingText("Ближайших занятий нет", detail: "Назначьте дату и время следующей тренировки группы.")
+                        Button { createSession = true } label: {
+                            PosterAction(title: "Добавить занятие", symbol: "calendar.badge.plus")
+                        }
+                    } else if independentAthlete {
+                        emptyTrainingText("Тренировки с тренером", detail: "Введите код от тренера, чтобы видеть занятия группы и отмечать посещения.")
+                        Button { join = true } label: {
+                            PosterAction(title: "Подключить тренера", symbol: "person.badge.plus")
+                        }
+                    } else {
+                        emptyTrainingText("Ближайших занятий нет", detail: "В календаре можно посмотреть прошедшие занятия и выбрать другую дату.")
+                        Button(action: showSchedule) {
+                            PosterAction(title: "Открыть расписание", symbol: "calendar")
+                        }
+                    }
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
             }
         }
-        .environment(\.colorScheme, .dark)
-        .tint(.white)
-        .foregroundStyle(.white)
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .listRowBackground(TrainingStyle.ink)
     }
 
-    private func timeLabel(_ session: TrainingSession) -> some View {
-        Text(trainingTime(session.startsAt))
-            .font(TrainingStyle.display)
-            .monospacedDigit()
-            .accessibilityLabel("Начало в \(trainingTime(session.startsAt))")
+    private func emptyTrainingText(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title)
+                .font(TrainingStyle.display(.largeTitle))
+                .accessibilityAddTraits(.isHeader)
+            Text(detail).font(.body)
+        }
+    }
+
+    private var quickActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) { quickLinks(vertical: false) }
+            VStack(alignment: .leading, spacing: 0) { quickLinks(vertical: true) }
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 5)
+    }
+
+    @ViewBuilder private func quickLinks(vertical: Bool) -> some View {
+        if role == .coach {
+            if !needsGroup || nextSession != nil {
+                NavigationLink { ScheduleScreen(role: .coach) } label: {
+                    quickLabel("Календарь", symbol: "calendar", vertical: vertical)
+                }
+            }
+            Button { invite = true } label: {
+                quickLabel("Пригласить", symbol: "person.badge.plus", vertical: vertical)
+            }
+            if !coachPlans.items.isEmpty {
+                Button { payment = true } label: {
+                    quickLabel("Оплата", symbol: "wallet.bifold", vertical: vertical)
+                }
+            }
+        } else {
+            NavigationLink { ConnectionsScreen() } label: {
+                quickLabel("Мои тренеры", symbol: "person.2", vertical: vertical)
+            }
+            if independentAthlete && nextSession == nil {
+                Button(action: showProgress) {
+                    quickLabel("Мой прогресс", symbol: "chart.xyaxis.line", vertical: vertical)
+                }
+            } else if nextSession?.isPresent != false {
+                Button { scan = true } label: {
+                    quickLabel("Сканировать QR", symbol: "qrcode.viewfinder", vertical: vertical)
+                }
+            } else {
+                NavigationLink { FinanceScreen(role: .athlete, initialSection: .payments) } label: {
+                    quickLabel("История оплат", symbol: "receipt", vertical: vertical)
+                }
+            }
+        }
+    }
+
+    private func quickLabel(_ title: String, symbol: String, vertical: Bool) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.subheadline.weight(.semibold))
+            .fixedSize(horizontal: !vertical, vertical: true)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: vertical ? .leading : .center)
+            .contentShape(Rectangle())
+    }
+
+    private var groupSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SportSectionHeader("Группы")
+            RemoteRows(source: groups, emptyTitle: "Пока нет групп",
+                       emptyDescription: "Добавьте первую группу в разделе «Команда».", retry: loadGroups) { items in
+                let visible = Array(items.prefix(3))
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(visible) { group in
+                        NavigationLink { GroupDetailScreen(group: group, didChange: loadGroups) } label: {
+                            SportRow { GroupLabel(group: group) }
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(TrainingStyle.divider)
+                    }
+                }
+            }
+        }
+    }
+
+    private var membershipSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                SportSectionHeader("Абонементы")
+                Spacer(minLength: 8)
+                NavigationLink { FinanceScreen(role: .athlete) } label: {
+                    SectionLinkLabel(title: "Все")
+                }
+                .accessibilityLabel("Все абонементы и история оплат")
+            }
+            RemoteRows(source: plans, emptyTitle: "Пока нет абонементов",
+                       emptyDescription: "Здесь появятся абонементы, которые выдаст тренер.", retry: loadPlans) { items in
+                MembershipPasses(items: items) { item in
+                    MembershipDetailScreen(membership: item, role: .athlete, didChange: loadPlans)
+                }
+            }
+        }
+    }
+
+    private var announcementsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                SportSectionHeader("Объявления")
+                Spacer(minLength: 8)
+                NavigationLink { AnnouncementsScreen(role: role) } label: {
+                    SectionLinkLabel(title: "Все")
+                }
+                .accessibilityLabel("Все объявления")
+            }
+            RemoteRows(source: announcements, emptyTitle: "Пока нет объявлений",
+                       emptyDescription: role == .coach ? "Сообщения для групп появятся здесь." : "Здесь будут сообщения от тренеров.",
+                       retry: loadAnnouncements) { items in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(items.prefix(2), id: \.id) { item in
+                        NavigationLink {
+                            AnnouncementDetail(item: item, role: role, didChange: loadAnnouncements)
+                        } label: {
+                            SportRow { AnnouncementLabel(item: item, role: role) }
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(TrainingStyle.divider)
+                    }
+                }
+            }
+        }
     }
 
     private func load() async {
         async let schedule: Void = loadSessions()
         async let news: Void = loadAnnouncements()
-        if role == .coach { await loadGroups() } else { await loadPlans() }
+        if role == .coach {
+            async let groupWork: Void = loadGroups()
+            await loadCoachPlans()
+            _ = await groupWork
+        } else {
+            async let coachWork: Void = loadConnections()
+            await loadPlans()
+            _ = await coachWork
+        }
         _ = await (schedule, news)
     }
 
+    private func loadConnections() async { await connections.load { try await model.requireClient().connections() } }
     private func loadSessions() async { await sessions.load { try await model.requireClient().sessions(role: role) } }
+    private func loadCoachPlans() async { await coachPlans.load { try await model.requireClient().memberships(role: .coach) } }
     private func loadGroups() async { await groups.load { try await model.requireClient().groups(role: .coach) } }
     private func loadPlans() async { await plans.load { try await model.requireClient().memberships(role: .athlete) } }
     private func loadAnnouncements() async { await announcements.load { try await model.requireClient().announcements(role: role) } }
+}
+
+
+private struct SectionLinkLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title)
+            Image(systemName: "arrow.right").font(.caption.weight(.bold))
+        }
+        .font(.subheadline.weight(.semibold))
+        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct TrainingPoster<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) { content }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(TrainingStyle.chalk)
+            .background {
+                TrainingStyle.beltPurple.overlay(alignment: .trailing) {
+                    BeltPrint()
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+private struct PosterAction: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if !typeSize.isAccessibilitySize { Image(systemName: symbol).accessibilityHidden(true) }
+            Text(title)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: 6)
+                Image(systemName: "arrow.right").accessibilityHidden(true)
+            }
+        }
+        .font(.headline)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .foregroundStyle(TrainingStyle.printInk)
+        .background(TrainingStyle.chalk, in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+    }
+}
+
+private struct TournamentPlaceholder: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Canvas { context, size in
+                    let ink = GraphicsContext.Shading.color(TrainingStyle.printInk)
+                    let w = size.width, h = size.height
+                    let steps = [0.19, 0.39, 0.61, 0.81]
+                    for mirrored in [false, true] {
+                        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                            CGPoint(x: (mirrored ? 1 - x : x) * w, y: y * h)
+                        }
+                        var bracket = Path()
+                        for (index, y) in steps.enumerated() {
+                            bracket.move(to: point(0.10, y))
+                            bracket.addLine(to: point(0.25, y))
+                            bracket.addLine(to: point(0.25, index < 2 ? 0.29 : 0.71))
+                        }
+                        for y in [0.29, 0.71] {
+                            bracket.move(to: point(0.25, y))
+                            bracket.addLine(to: point(0.39, y))
+                            bracket.addLine(to: point(0.39, 0.50))
+                        }
+                        bracket.move(to: point(0.39, 0.50))
+                        bracket.addLine(to: point(0.50, 0.50))
+                        context.stroke(bracket, with: ink, lineWidth: 2)
+                    }
+                    let side = min(w, h) * 0.08
+                    let medal = CGRect(x: w * 0.5 - side / 2, y: h * 0.5 - side / 2, width: side, height: side)
+                    context.fill(Path(ellipseIn: medal), with: .color(TrainingStyle.beltPurple))
+                }
+                .aspectRatio(1.95, contentMode: .fit)
+                .background(TrainingStyle.paper, in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Турниры пока недоступны")
+                        .font(TrainingStyle.display(.title))
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .frame(maxWidth: 700)
+            .frame(maxWidth: .infinity)
+        }
+        .background(TrainingStyle.canvas.ignoresSafeArea())
+        .toolbarBackground(TrainingStyle.canvas, for: .navigationBar)
+    }
 }
