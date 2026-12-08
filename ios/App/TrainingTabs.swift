@@ -93,11 +93,14 @@ struct TrainingHome: View {
 
     var body: some View {
         SportPage {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 if typeSize.isAccessibilitySize {
-                    BrandLogo(size: 43)
+                    BrandLogo(size: 48)
                 } else {
-                    BrandSignature()
+                    ViewThatFits(in: .horizontal) {
+                        BrandSignature()
+                        BrandLogo(size: 48)
+                    }
                 }
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 2) {
@@ -164,22 +167,35 @@ struct TrainingHome: View {
                     SessionDetailScreen(session: session, role: role, didChange: load)
                         .trainingZoom(id: session.id, in: sessionTransition, enabled: !reduceMotion)
                 } label: {
-                    VStack(alignment: .leading, spacing: 15) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(sessionDay(session.startsAt))
-                                .font(.subheadline.weight(.bold))
-                            Spacer(minLength: 4)
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(sessionDay(session.startsAt))
+                                    .font(.subheadline.weight(.medium))
+                                Text("\(trainingTime(session.startsAt))–\(trainingTime(session.endsAt))")
+                                    .font(.headline.monospacedDigit())
+                            }
+                            Spacer(minLength: 0)
+                            if !typeSize.isAccessibilitySize {
+                                Image("BrandRibbon")
+                                    .resizable()
+                                    .renderingMode(.original)
+                                    .scaledToFit()
+                                    .frame(width: 84, height: 45)
+                                    .padding(.trailing, -20)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(session.groupName)
+                                .font(TrainingStyle.display(.largeTitle))
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 0)
                             Image(systemName: "arrow.up.right")
-                                .font(.headline.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .accessibilityHidden(true)
                         }
-                        Text(session.groupName)
-                            .font(TrainingStyle.display(size: 47, relativeTo: .largeTitle))
-                            .lineSpacing(-3)
-                            .accessibilityAddTraits(.isHeader)
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("\(trainingTime(session.startsAt))–\(trainingTime(session.endsAt))")
-                                .font(.headline.monospacedDigit())
                             if !session.location.isEmpty {
                                 Label(session.location, systemImage: "mappin")
                                     .font(.subheadline)
@@ -424,12 +440,8 @@ private struct TrainingPoster<Content: View>: View {
         VStack(alignment: .leading, spacing: 18) { content }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(TrainingStyle.chalk)
-            .background {
-                TrainingStyle.beltPurple.overlay(alignment: .trailing) {
-                    BeltPrint()
-                }
-            }
+            .foregroundStyle(TrainingStyle.posterInk)
+            .background(TrainingStyle.posterSurface)
             .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
@@ -455,8 +467,8 @@ private struct PosterAction: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-        .foregroundStyle(TrainingStyle.printInk)
-        .background(TrainingStyle.chalk, in: RoundedRectangle(cornerRadius: 8))
+        .foregroundStyle(TrainingStyle.onPrimary)
+        .background(TrainingStyle.action, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
     }
 }
@@ -466,7 +478,7 @@ private struct TournamentPlaceholder: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Canvas { context, size in
-                    let ink = GraphicsContext.Shading.color(TrainingStyle.printInk)
+                    let ink = GraphicsContext.Shading.color(TrainingStyle.graphite)
                     let w = size.width, h = size.height
                     let steps = [0.19, 0.39, 0.61, 0.81]
                     for mirrored in [false, true] {
@@ -490,10 +502,10 @@ private struct TournamentPlaceholder: View {
                     }
                     let side = min(w, h) * 0.08
                     let medal = CGRect(x: w * 0.5 - side / 2, y: h * 0.5 - side / 2, width: side, height: side)
-                    context.fill(Path(ellipseIn: medal), with: .color(TrainingStyle.beltPurple))
+                    context.fill(Path(ellipseIn: medal), with: .color(TrainingStyle.violet))
                 }
                 .aspectRatio(1.95, contentMode: .fit)
-                .background(TrainingStyle.paper, in: RoundedRectangle(cornerRadius: 14))
+                .background(TrainingStyle.ivory, in: RoundedRectangle(cornerRadius: 14))
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Турниры пока недоступны")

@@ -1,5 +1,9 @@
-# Roboto Condensed
+# Golos Text в Matori
 
-The app bundles ExtraBold (weight 800) as a static instantiation of [Roboto Condensed](https://github.com/google/fonts/tree/main/ofl/robotocondensed), version 3.008. The variable source SHA-256 was `dace262afcee68a5276f200d8026c57221735c0118ab5fda8c2c0d3dc409a8d0`. FontTools instantiated weight 800 and updated the name table to use the PostScript name `RobotoCondensed-ExtraBold`. The app uses that face for SwiftUI display text, including Russian Cyrillic, and system fonts for controls and body copy.
+Matori Brand Kit 1.0 поставляет Golos Text 2.005 в двух переменных файлах с одинаковым набором глифов. iOS регистрирует оригинальный TTF под именем файла GolosText-Variable.ttf и использует PostScript-имя GolosText-Regular с весами SwiftUI и относительным размером. Веб загружает оригинальный WOFF2 с того же origin. Роли бренда используют веса 400, 500 и 600.
 
-The full SIL Open Font License is bundled with the font. [License](../ios/App/RobotoCondensed-OFL.txt)
+- [Golos Text для iOS](../ios/App/GolosText-Variable.ttf), SHA-256 `7beaf350d662e9304e61f0781d90ff340ed013c04b2e56607a160db444be2a4c`.
+- [Golos Text для веба](../server/admin/brand/golos-text.woff2), SHA-256 `ddd41913dda3eb1bb5e8f7d0bf7c19365f49590fb4221869699bcefc7f275130`.
+- SIL Open Font License 1.1 прилагается к обеим копиям. [Лицензия iOS](../ios/App/GolosText-OFL.txt) · [Лицензия веба](../server/admin/brand/GolosText-OFL.txt)
+
+Надпись Matori поставляется в контурах. Её основа — Manrope SemiBold 600 с оптическими интервалами фирменного мастера. Нативные служебные элементы используют системную типографику iOS. [Горизонтальный мастер](../ios/App/Assets.xcassets/BrandLockup.imageset/matori-horizontal-primary.svg)

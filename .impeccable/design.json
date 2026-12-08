@@ -1,109 +1,92 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-06T04:42:13Z",
-  "title": "Design System: iBorcuha",
+  "generatedAt": "2026-12-08T20:33:44Z",
+  "title": "Design System: Matori",
   "extensions": {
     "colorMeta": {
-      "canvas-light": {
-        "role": "neutral",
-        "displayName": "Светлая поверхность"
-      },
-      "canvas-dark": {
-        "role": "neutral",
-        "displayName": "Графитовая поверхность"
-      },
-      "surface-light": {
-        "role": "neutral",
-        "displayName": "Светлая подложка"
-      },
-      "surface-dark": {
-        "role": "neutral",
-        "displayName": "Тёмная подложка"
-      },
-      "action-light": {
+      "violet": {
         "role": "primary",
-        "displayName": "Действие на светлом фоне"
+        "displayName": "Violet"
       },
-      "action-dark": {
+      "graphite": {
+        "role": "neutral",
+        "displayName": "Graphite"
+      },
+      "ivory": {
+        "role": "neutral",
+        "displayName": "Ivory"
+      },
+      "light-violet": {
         "role": "primary",
-        "displayName": "Действие на тёмном фоне"
+        "displayName": "Light Violet"
       },
-      "paper": {
+      "on-violet": {
         "role": "neutral",
-        "displayName": "Бумага абонемента"
+        "displayName": "Текст на Violet"
       },
-      "print-ink": {
+      "web-surface-light": {
         "role": "neutral",
-        "displayName": "Чернила"
+        "displayName": "Светлая веб-поверхность"
       },
-      "belt-purple": {
-        "role": "primary",
-        "displayName": "Пурпурный пояс"
-      },
-      "chalk": {
+      "web-surface-dark": {
         "role": "neutral",
-        "displayName": "Светлая ткань"
+        "displayName": "Тёмная веб-поверхность"
       },
-      "primary-fill-dark": {
-        "role": "primary",
-        "displayName": "Заливка действия на тёмном фоне"
-      },
-      "on-primary-dark": {
+      "web-secondary-light": {
         "role": "neutral",
-        "displayName": "Чернила на сиреневой кнопке"
+        "displayName": "Вторичный текст на светлом фоне"
+      },
+      "web-secondary-dark": {
+        "role": "neutral",
+        "displayName": "Вторичный текст на тёмном фоне"
       }
     },
     "typographyMeta": {
-      "session-title": {
-        "displayName": "Название занятия",
-        "purpose": "Группа на домашней афише."
+      "brand-title": {
+        "displayName": "Фирменный заголовок",
+        "purpose": "Golos Text 600, семантическое масштабирование в iOS."
       },
       "section-title": {
-        "displayName": "Раздел",
-        "purpose": "Навигация по содержимому страницы."
+        "displayName": "Заголовок раздела",
+        "purpose": "Golos Text 500."
       },
-      "body": {
-        "displayName": "Основной текст",
-        "purpose": "Имена, данные и формы с Dynamic Type."
+      "web-body": {
+        "displayName": "Текст веб-сервиса",
+        "purpose": "Golos Text 400."
       }
     },
     "motion": [
       {
-        "name": "attendance-change",
-        "value": "spring 0.26s / 0.83",
-        "purpose": "Подтверждённая отметка спортсмена. Учитывает Reduce Motion."
-      },
-      {
-        "name": "week-selection",
-        "value": "ease-out 0.22s",
-        "purpose": "Переход между неделями по кнопке. Учитывает Reduce Motion."
-      },
-      {
         "name": "selected-day",
         "value": "spring 0.30s / 0.85",
-        "purpose": "Перемещение индикатора выбранного дня."
+        "purpose": "Перемещение дня с альтернативой Reduce Motion."
       },
       {
         "name": "session-and-membership",
         "value": "iOS zoom",
-        "purpose": "Интерактивное раскрытие занятия и абонемента."
+        "purpose": "Системный переход к занятию или абонементу."
+      },
+      {
+        "name": "attendance-change",
+        "value": "spring 0.26s / 0.83",
+        "purpose": "Подтверждённая отметка с альтернативой Reduce Motion."
       }
     ]
   },
   "components": [],
   "narrative": {
-    "overview": "Главное действие тренировки занимает одну афишу, абонементы используют талоны, а коллекции и операции располагаются на общей плоскости.",
+    "overview": "Matori связывает спортсмена, тренера и клуб вокруг фактической тренировки. Мастер-логотип, четыре фирменных цвета и Golos Text определены Brand Kit 1.0.",
     "keyCharacteristics": [
-      "Знак iB владельца с пурпурным узлом",
-      "Пурпурный акцент и светлая ткань",
-      "Roboto Condensed и San Francisco",
-      "Контекст и операции сразу над содержимым вкладок",
-      "Нативные жесты и Reduce Motion"
+      "Две встречные ленты",
+      "Мастер-надпись с оптическими интервалами",
+      "Violet, Graphite, Ivory и Light Violet",
+      "Нативные роли iOS и непрозрачные данные",
+      "Пять вкладок по роли"
     ],
     "dos": [
-      "Оставлять доступ к личному прогрессу спортсмену без тренера.",
-      "Показывать состояние операции по ответу API.",
-      "Сохранять системные жесты и масштабирование текста."
+      "Сохранять свободное поле мастер-файлов.",
+      "Помещать один фрагмент в отдельную от текста область.",
+      "Подтверждать результат работы данными сервера."
     ],
     "donts": []
   }

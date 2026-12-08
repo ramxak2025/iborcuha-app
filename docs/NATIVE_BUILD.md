@@ -1,6 +1,6 @@
 # Сборка iOS
 
-iBorcuha рассчитан на iPhone с iOS 18 и новее. Используйте Xcode со Swift 6 и установленным iOS SDK. Проект генерируется XcodeGen. Для обычной установки XcodeGen через Homebrew достаточно `brew install xcodegen`.
+Matori работает на iPhone с iOS 18 и новее. Используйте Xcode со Swift 6 и установленным iOS SDK. Проект генерируется XcodeGen. Для установки XcodeGen через Homebrew выполните `brew install xcodegen`.
 
 ~~~sh
 xcodegen generate --spec ios/project.yml

@@ -202,7 +202,7 @@ async function requireVerificationProof(pending: RegistrationAttempt, proof: Ver
       "Ссылка относится к другой заявке. Откройте актуальное письмо или введите пароль из этой заявки");
   }
   throw new ApiError(428, "VERIFICATION_PROOF_REQUIRED",
-    "Откройте ссылку в iBorcuha на устройстве регистрации или введите пароль, указанный при регистрации");
+    "Откройте ссылку в Matori на устройстве регистрации или введите пароль, указанный при регистрации");
 }
 
 const invalidLink = () => invalid("Срок действия ссылки истёк. Запросите новое письмо");

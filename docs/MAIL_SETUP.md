@@ -1,8 +1,8 @@
-# Почта iBorcuha в production
+# Почта Matori в production
 
-Рабочий отправитель приложения — `hello@iborcuha.ru`. API ставит письма подтверждения регистрации и сброса пароля в очередь PostgreSQL. Отдельная служба `iborcuha-worker.service` отправляет их по SMTP с TLS.
+Письма приходят от Matori с адреса `hello@iborcuha.ru`. API ставит письма подтверждения регистрации и сброса пароля в очередь PostgreSQL. Отдельная служба `iborcuha-worker.service` отправляет их по SMTP с TLS.
 
-Настройки находятся в закрытом файле `/etc/iborcuha/server.env` на VDS. Для доставки требуются `SMTP_URL` и `MAIL_FROM`. После изменения настроек перезапустите обе службы.
+Настройки находятся в закрытом файле `/etc/iborcuha/server.env` на VDS. Для доставки требуются `SMTP_URL` и `MAIL_FROM`. Из `MAIL_FROM` сервер берёт адрес отправителя и указывает Matori как отображаемое имя. После изменения настроек перезапустите обе службы.
 
 ```sh
 sudo systemctl restart iborcuha-api.service iborcuha-worker.service

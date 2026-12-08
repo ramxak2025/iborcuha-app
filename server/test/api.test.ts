@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { FastifyInstance, InjectOptions } from "fastify";
+import nodemailer, { type SendMailOptions } from "nodemailer";
 import { buildApp } from "../src/app.js";
 import type { Config } from "../src/config.js";
 import { hmac } from "../src/crypto.js";
@@ -80,6 +81,88 @@ test("PostgreSQL API invariants", async t => {
       return await http("POST", "/auth/login", { email, password });
     }
 
+    await t.test("worker sends Matori mail with the existing address and link format", async mailTest => {
+      const stream = nodemailer.createTransport({ streamTransport: true, buffer: true });
+      const sent: { options: SendMailOptions; from: string | false; to: string[]; message: string }[] = [];
+      mailTest.mock.method(nodemailer, "createTransport", () => ({
+        async sendMail(options: SendMailOptions) {
+          const result = await stream.sendMail(options);
+          sent.push({ options, ...result.envelope, message: result.message.toString() });
+          return { accepted: result.envelope.to };
+        },
+      }));
+      const smtpDelivery = createDelivery(db, {
+        ...config, devMailDirectory: undefined, smtpUrl: "smtp://127.0.0.1",
+        mailFrom: '"iBorcuha" <hello@iborcuha.ru>',
+      });
+      const email = "matori-mail@example.invalid";
+      const registration = await http("POST", "/auth/register", {
+        email, password, name: "Mail fixture", isCoach: false,
+      });
+      assert.equal(await smtpDelivery.sendOne(), true);
+      const verify = sent[0];
+      assert.equal(verify.from, "hello@iborcuha.ru");
+      assert.deepEqual(verify.to, [email]);
+      assert.match(verify.message, /^From: Matori <hello@iborcuha\.ru>\r?$/m);
+      assert.equal(verify.options.subject, "Подтвердите почту в Matori");
+      assert.match(String(verify.options.text), /Откройте ссылку в Matori/);
+      const token = (text: unknown, path: string) => {
+        const url = new URL(String(text).split("\n")[2]);
+        assert.equal(url.origin, config.publicOrigin.origin);
+        assert.equal(url.pathname, path);
+        return new URLSearchParams(url.hash.slice(1)).get("token");
+      };
+      await http("POST", "/auth/verify", {
+        token: token(verify.options.text, "/verify"), registrationAttempt: registration.registrationAttempt,
+      });
+      await http("POST", "/auth/forgot-password", { email });
+      assert.equal(await smtpDelivery.sendOne(), true);
+      const reset = sent[1];
+      assert.equal(reset.options.subject, "Сброс пароля в Matori");
+      assert.match(String(reset.options.text), /^Сброс пароля в Matori/);
+      await http("POST", "/auth/reset-password", {
+        token: token(reset.options.text, "/reset-password"), password: "new-mail-fixture-password-42",
+      });
+    });
+
+    await t.test("branded pages serve only allowlisted same-origin assets and keep old account links", async () => {
+      for (const url of ["/admin", "/verify", "/reset-password", "/support", "/privacy"]) {
+        const response = await app!.inject({ url });
+        assert.equal(response.statusCode, 200);
+        const csp = String(response.headers["content-security-policy"]);
+        assert.match(csp, /default-src 'none';/);
+        assert.match(csp, /img-src 'self';/);
+        assert.match(csp, /font-src 'self';/);
+      }
+      const support = await app!.inject({ url: "/support" });
+      assert.match(support.body, /Поддержка Matori/);
+      assert.match(support.body, /href="mailto:hello@iborcuha\.ru"/);
+      assert.match(support.body, /href="\/privacy"/);
+      const privacy = await app!.inject({ url: "/privacy" });
+      assert.match(privacy.body, /Конфиденциальность в Matori/);
+      assert.match(privacy.body, /href="\/support"/);
+      const script = await app!.inject({ url: "/account-action.js" });
+      assert.equal(script.statusCode, 200);
+      assert.match(script.body, /iborcuha:\/\//);
+      assert.doesNotMatch(String(script.headers["content-security-policy"]), /img-src|font-src/);
+
+      for (const [file, type] of [
+        ["logo-primary.svg", "image/svg+xml"],
+        ["logo-reverse.svg", "image/svg+xml"],
+        ["favicon.ico", "image/x-icon"],
+        ["golos-text.woff2", "font/woff2"],
+      ]) {
+        const response = await app!.inject({ url: `/admin/brand/${file}` });
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.headers["content-type"], type);
+        assert.equal(response.headers["x-content-type-options"], "nosniff");
+        assert.ok(response.rawPayload.length > 0);
+      }
+      for (const url of ["/admin/brand/unknown.svg", "/admin/brand/%2e%2e%2findex.html"]) {
+        assert.equal((await app!.inject({ url })).statusCode, 404);
+      }
+    });
+
     await t.test("registration links and resends bind to their own attempts", async () => {
       ip++;
       const email = "duplicate-registration@iborcuha.test.invalid";
@@ -104,6 +187,7 @@ test("PostgreSQL API invariants", async t => {
 
       const missing = await http("POST", "/auth/verify", { token: resentFirstLink }, undefined, {}, 428);
       assert.equal(missing.error.code, "VERIFICATION_PROOF_REQUIRED");
+      assert.match(missing.error.message, /Откройте ссылку в Matori/);
       const wrongAttempt = await http("POST", "/auth/verify", {
         token: resentFirstLink, registrationAttempt: second.registrationAttempt,
       }, undefined, {}, 403);
@@ -284,6 +368,8 @@ test("PostgreSQL API invariants", async t => {
       assert.ok((await http("GET", "/announcements", undefined, ap)).items[0].readAt);
       assert.equal(await delivery.sendOne(), true);
       assert.ok(deliveryCodes.includes("apns_not_configured"));
+      assert.deepEqual(await one(db, "SELECT payload->>'body' AS body FROM delivery_outbox WHERE payload->>'resourceId'=$1",
+        [announcement.id]), { body: "Откройте Matori, чтобы прочитать" });
       await http("PATCH", "/notification-settings", { announcements: false }, ap);
       const silent = await http("POST", "/announcements", { title: "Без push", body: "Сообщение", groupIds: [] }, cp);
       assert.equal(await one(db, "SELECT 1 FROM delivery_outbox WHERE payload->>'resourceId'=$1", [silent.id]), undefined);

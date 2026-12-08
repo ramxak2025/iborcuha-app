@@ -29,13 +29,13 @@ enum TrainingAppearance: String, CaseIterable, Identifiable {
 struct iBorcuhaApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
     @State private var model = AppModel()
-    @AppStorage(TrainingAppearance.key) private var appearance = TrainingAppearance.dark
+    @AppStorage(TrainingAppearance.key) private var appearance = TrainingAppearance.system
 
     var body: some Scene {
         WindowGroup {
             Group {
                 if model.restoring {
-                    ProgressView("Вход в iBorcuha…")
+                    ProgressView("Вход в Matori…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(TrainingStyle.canvas.ignoresSafeArea())
                 } else if model.account != nil {
@@ -88,6 +88,18 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     }
 }
 
+enum ServicePage: String, CaseIterable {
+    case support = "/support"
+    case privacy = "/privacy"
+
+    var title: String {
+        switch self {
+        case .support: "Поддержка"
+        case .privacy: "Конфиденциальность"
+        }
+    }
+}
+
 @MainActor @Observable
 final class AppModel {
     let client: BorcuhaClient?
@@ -114,6 +126,11 @@ final class AppModel {
     func requireClient() throws -> BorcuhaClient {
         guard let client else { throw AppIssue.configuration }
         return client
+    }
+
+    func url(for page: ServicePage) -> URL? {
+        guard let apiURL else { return nil }
+        return URL(string: page.rawValue, relativeTo: apiURL)?.absoluteURL
     }
 
     func restore() async {
@@ -238,7 +255,7 @@ enum AppIssue: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .configuration: "Адрес сервера iBorcuha не настроен."
+        case .configuration: "Адрес сервера Matori не настроен."
         case .message(let text): text
         }
     }

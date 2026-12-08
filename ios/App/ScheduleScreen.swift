@@ -199,7 +199,7 @@ struct ScheduleScreen: View {
                         .background {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: 10)
-                                    .fill(TrainingStyle.primaryFill)
+                                    .fill(TrainingStyle.action)
                                     .matchedGeometryEffect(id: "selected-day", in: daySelection)
                             }
                         }

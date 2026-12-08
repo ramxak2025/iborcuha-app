@@ -23,10 +23,13 @@ export async function buildApp(config: Config, pool: Pool) {
   await app.register(rateLimit, { global: true, max: 900, timeWindow: "1 minute" });
 
   app.addHook("onSend", async (_req, reply, payload) => {
+    const brandSources = reply.getHeader("Content-Type") === "text/html; charset=utf-8"
+      ? "; img-src 'self'; font-src 'self';"
+      : "";
     reply.header("Cache-Control", "no-store")
       .header("X-Content-Type-Options", "nosniff")
       .header("Referrer-Policy", "no-referrer")
-      .header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+      .header("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'${brandSources}`);
     return payload;
   });
 

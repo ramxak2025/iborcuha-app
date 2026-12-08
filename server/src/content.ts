@@ -108,7 +108,7 @@ export function registerContent(app: FastifyInstance, pool: Pool) {
       await replaceGroups(db, announcements, coachId, id, input.groupIds);
       // Lock-screen text stays generic. The API rechecks group access when opening the item.
       await enqueuePush(db, "announcements", {
-        title: "Объявление тренера", body: "Откройте iBorcuha, чтобы прочитать", resourceId: id,
+        title: "Объявление тренера", body: "Откройте Matori, чтобы прочитать", resourceId: id,
       }, `SELECT c.athlete_id AS account_id FROM connections c JOIN announcements r ON r.coach_id=c.coach_id
         WHERE r.id=$1 AND c.revoked_at IS NULL AND ${scope(announcements, "c.athlete_id")}`, [id]);
       return contentForCoach(db, announcements, coachId, id);

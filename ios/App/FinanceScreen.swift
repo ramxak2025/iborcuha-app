@@ -89,7 +89,7 @@ struct FinanceScreen: View {
                 Text(formattedTotal(byCurrency[currency, default: []], currency: currency))
             }
         }
-        .font(TrainingStyle.display(size: 49, relativeTo: .largeTitle))
+        .font(TrainingStyle.display(size: 40, relativeTo: .largeTitle))
         .monospacedDigit()
         .contentTransition(.numericText())
     }
@@ -264,19 +264,7 @@ private struct MembershipPass: View {
             .padding(.horizontal, 17)
             .padding(.top, 15)
             .padding(.bottom, 10)
-            Canvas { context, size in
-                let y = size.height / 2
-                var line = Path()
-                line.move(to: CGPoint(x: 0, y: y))
-                line.addLine(to: CGPoint(x: size.width, y: y))
-                context.stroke(line, with: .color(TrainingStyle.printInk.opacity(0.35)),
-                               style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
-                for x in [CGFloat.zero, size.width] {
-                    context.fill(Path(ellipseIn: CGRect(x: x - 5, y: y - 5, width: 10, height: 10)), with: .color(TrainingStyle.canvas))
-                }
-            }
-            .frame(height: 10)
-            .accessibilityHidden(true)
+            Divider().padding(.horizontal, 17)
             VStack(alignment: .leading, spacing: 6) {
                 if let remaining = membership.visitsRemaining, let total = membership.visitsTotal, total > 0 {
                     ViewThatFits(in: .horizontal) {
@@ -303,9 +291,9 @@ private struct MembershipPass: View {
             .padding(.top, 4)
             .padding(.bottom, 14)
         }
-        .foregroundStyle(TrainingStyle.printInk)
+        .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(TrainingStyle.paper)
+        .background(TrainingStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

@@ -104,6 +104,10 @@ struct AuthenticationScreen: View {
                         .disabled(!valid || model.client == nil)
                         .accessibilityLabel(primaryTitle)
                         secondaryActions.buttonStyle(TrainingTextButtonStyle())
+                        if stage == .register, let url = model.url(for: .privacy) {
+                            Link(ServicePage.privacy.title, destination: url)
+                                .buttonStyle(TrainingTextButtonStyle())
+                        }
                     }
                     .disabled(action.busy)
                 }
@@ -136,8 +140,16 @@ struct AuthenticationScreen: View {
     }
 
     private var brand: some View {
-        BrandSignature(large: stage == .login || stage == .register)
-            .padding(.vertical, 4)
+        let firstContact = stage == .login || stage == .register
+        return VStack(alignment: .leading, spacing: 8) {
+            BrandSignature(large: firstContact)
+            if firstContact {
+                Text("Сервис для управления клубом и тренировками.")
+                    .font(.custom("GolosText-Regular", size: 16, relativeTo: .body))
+                    .foregroundStyle(TrainingStyle.secondaryText)
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     private func input<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {

@@ -1,4 +1,4 @@
-# Interim HTTPS on the iBorcuha VDS
+# Interim HTTPS on the Matori VDS
 
 The public origin is `https://62.217.182.252`. The iOS API base is `https://62.217.182.252/api/v1`. Nginx serves ACME HTTP challenges from its webroot and redirects other HTTP requests to HTTPS. It proxies HTTPS to the backend on `127.0.0.1:3100`. The backend health endpoint is `/healthz`. A reverse-proxy connection failure returns a JSON 503 response. PostgreSQL listens on loopback.
 

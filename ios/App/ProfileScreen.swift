@@ -5,7 +5,7 @@ import UserNotifications
 struct ProfileScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
-    @AppStorage(TrainingAppearance.key) private var appearance = TrainingAppearance.dark
+    @AppStorage(TrainingAppearance.key) private var appearance = TrainingAppearance.system
     @State private var edit = false
     @State private var delete = false
     @State private var signOut = false
@@ -48,6 +48,21 @@ struct ProfileScreen: View {
                         .frame(minHeight: 44)
                         NavigationLink("Уведомления", destination: NotificationSettingsScreen())
                             .frame(minHeight: 44)
+                        ForEach(ServicePage.allCases, id: \.self) { page in
+                            if let url = model.url(for: page) {
+                                Link(destination: url) {
+                                    HStack {
+                                        Text(page.title)
+                                        Spacer()
+                                        Image(systemName: "arrow.up.right")
+                                            .font(.footnote.weight(.semibold))
+                                            .accessibilityHidden(true)
+                                    }
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                            }
+                        }
                     }
                     Section {
                         Button("Выйти", role: .destructive) { signOut = true }.frame(minHeight: 44)

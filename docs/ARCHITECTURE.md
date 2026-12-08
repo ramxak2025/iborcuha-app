@@ -106,6 +106,6 @@ Admin:
 
 The production API uses trusted HTTPS on the VDS IP address while a permanent API domain is pending. Production SMTP sends from `hello@iborcuha.ru`. The live smoke test verified queueing, email delivery, verification, login, and deletion of the temporary account. [Mail setup and verification](MAIL_SETUP.md)
 
-App Store Connect processed iOS 1.0 (2) and assigned it to the owner's internal TestFlight group. Distribution signing includes the production push entitlement. The VDS worker has a dedicated production key for the app's APNs topic. Physical iPhone push delivery remains to be verified. Sandbox delivery requires a separate key. [TestFlight and APNs](TESTFLIGHT.md)
+Matori uses the existing App Store Connect record and bundle identifier `ru.iborcuha.app`. Apple processed iOS 1.0 (3) for distribution. The build is attached to App Store version 1.0 and to the owner's internal TestFlight group. Distribution signing includes the production push entitlement. The VDS worker has a dedicated production key for the app's APNs topic. Physical iPhone push delivery remains to be verified. Sandbox delivery requires a separate key. [TestFlight and APNs](TESTFLIGHT.md)
 
 Report delivery and configuration failures accurately. Enable the development mail sink only in an explicit development or test environment and keep verification tokens off public production endpoints.

@@ -170,7 +170,7 @@ private struct WeightHistoryChart: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(measurement.displayValue)
-                    .font(TrainingStyle.display(size: 49, relativeTo: .largeTitle).monospacedDigit())
+                    .font(TrainingStyle.display(size: 40, relativeTo: .largeTitle).monospacedDigit())
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: measurement.value)
                 Text("кг").font(.title3.weight(.semibold))

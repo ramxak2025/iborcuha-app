@@ -481,7 +481,7 @@ struct InvitationSheet: View {
                     Text(invite.code).font(TrainingStyle.display).monospacedDigit().textSelection(.enabled)
                     Text("Действует до \(trainingDate(invite.expiresAt)), \(trainingTime(invite.expiresAt))")
                         .foregroundStyle(.secondary)
-                    ShareLink(item: "Приглашение iBorcuha от \(invite.coachName)\nКод: \(invite.code)") {
+                    ShareLink(item: "Приглашение в Matori от \(invite.coachName)\nКод: \(invite.code)") {
                         Label("Поделиться кодом", systemImage: "square.and.arrow.up")
                     }
                     .frame(minHeight: 44)

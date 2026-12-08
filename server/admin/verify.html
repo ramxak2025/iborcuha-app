@@ -3,24 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>iBorcuha · Подтверждение почты</title>
+  <title>Matori · Подтверждение почты</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/admin/brand/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/admin/ui.css">
   <script src="/account-action.js" defer></script>
 </head>
-<body>
-  <main>
-    <section class="card narrow">
+<body class="public-page">
+  <main class="public-shell">
+    <picture class="brand-signature">
+        <source media="(prefers-color-scheme: dark)" srcset="/admin/brand/logo-reverse.svg">
+        <img src="/admin/brand/logo-primary.svg" width="1083" height="328" alt="Matori">
+      </picture>
+    <section class="card public-card">
       <h1>Подтверждение почты</h1>
       <p id="status" role="status"></p>
-      <p><a id="open-app" class="button" hidden>Открыть в iBorcuha</a></p>
+      <p><a id="open-app" class="button" hidden>Открыть Matori</a></p>
       <form hidden>
         <label>Пароль, указанный при регистрации
           <input type="password" name="password" maxlength="128" autocomplete="current-password" required>
         </label>
         <button type="submit" class="secondary">Подтвердить почту</button>
       </form>
-      <noscript>Включите JavaScript или откройте ссылку в приложении iBorcuha.</noscript>
+      <noscript>Включите JavaScript или откройте ссылку в приложении Matori.</noscript>
     </section>
+    <nav class="public-links" aria-label="Справочная информация">
+      <a href="/support">Поддержка</a>
+      <a href="/privacy">Конфиденциальность</a>
+    </nav>
   </main>
 </body>
 </html>

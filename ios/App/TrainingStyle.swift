@@ -2,43 +2,43 @@ import BorcuhaCore
 import SwiftUI
 
 enum TrainingStyle {
-    static let action = adaptive(light: 0x743890, dark: 0xd5a3ef)
-    static let canvas = adaptive(light: 0xf6f4f6, dark: 0x16141a)
-    static let surface = adaptive(light: 0xfffdff, dark: 0x221f28)
-    static let elevated = adaptive(light: 0xebe6ed, dark: 0x302a35)
-    static let divider = adaptive(light: 0xcfc7d1, dark: 0x453e4a)
-    static let secondaryText = adaptive(light: 0x625a65, dark: 0xc2bac7)
-    static let success = adaptive(light: 0x1b6950, dark: 0x84d8ad)
-    static let beltPurple = Color(red: 115 / 255, green: 61 / 255, blue: 139 / 255)
-    static let primaryFill = adaptive(light: 0x733d8b, dark: 0xcca0e4)
-    static let onPrimary = adaptive(light: 0xffffff, dark: 0x24172d)
-    static let printInk = Color(red: 35 / 255, green: 26 / 255, blue: 40 / 255)
-    static let chalk = Color(red: 249 / 255, green: 246 / 255, blue: 250 / 255)
-    static let paper = Color(red: 237 / 255, green: 232 / 255, blue: 229 / 255)
+    static let action = adaptive(light: 0x851bf9, dark: 0xb794ff)
+    static let onPrimary = adaptive(light: 0xffffff, dark: 0x1a1820)
+    static let posterSurface = adaptive(light: 0xfbefe1, dark: 0x1a1820)
+    static let posterInk = adaptive(light: 0x1a1820, dark: 0xfbefe1)
+    static let violet = Color(red: 133 / 255, green: 27 / 255, blue: 249 / 255)
+    static let graphite = Color(red: 26 / 255, green: 24 / 255, blue: 32 / 255)
+    static let ivory = Color(red: 251 / 255, green: 239 / 255, blue: 225 / 255)
+    static let canvas = Color(uiColor: .systemGroupedBackground)
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let elevated = Color(uiColor: .tertiarySystemGroupedBackground)
+    static let divider = Color(uiColor: .separator)
+    static let secondaryText = adaptive(light: 0x625a6e, dark: 0xb9b2c4, strengthenLabel: true)
+    static let success = adaptive(light: 0x2f7954, dark: 0x7ddaac)
     static let display = display(.largeTitle)
 
     static func display(_ style: Font.TextStyle) -> Font {
         let size: CGFloat
         switch style {
-        case .largeTitle: size = 40
-        case .title: size = 32
-        case .title2: size = 26
-        case .title3: size = 23
-        default: size = 18
+        case .largeTitle: size = 34
+        case .title: size = 28
+        case .title2: size = 24
+        case .title3: size = 20
+        default: size = 17
         }
         return display(size: size, relativeTo: style)
     }
 
     static func display(size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
-        let name = "RobotoCondensed-ExtraBold"
-        if UIFont(name: name, size: size) != nil {
-            return .custom(name, size: size, relativeTo: style)
-        }
-        return .system(style, design: .default, weight: .black).width(.condensed)
+        let weight: Font.Weight = style == .title2 || style == .title3 ? .medium : .semibold
+        return .custom("GolosText-Regular", size: size, relativeTo: style).weight(weight)
     }
 
-    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+    private static func adaptive(light: UInt32, dark: UInt32, strengthenLabel: Bool = false) -> Color {
         Color(uiColor: UIColor { traits in
+            if strengthenLabel && traits.accessibilityContrast == .high {
+                return UIColor.label.resolvedColor(with: traits)
+            }
             let value = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(
                 red: CGFloat((value >> 16) & 0xff) / 255,
@@ -58,9 +58,8 @@ struct BrandLogo: View {
             .resizable()
             .renderingMode(.original)
             .scaledToFit()
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.19))
-            .accessibilityHidden(true)
+            .frame(width: size, height: size * 576 / 832)
+            .accessibilityLabel("Matori")
     }
 }
 
@@ -68,46 +67,13 @@ struct BrandSignature: View {
     var large = false
 
     var body: some View {
-        HStack(spacing: large ? 14 : 9) {
-            BrandLogo(size: large ? 76 : 43)
-            Text("iBorcuha")
-                .font(TrainingStyle.display(size: large ? 40 : 24, relativeTo: large ? .largeTitle : .title3))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("iBorcuha")
-    }
-}
-
-/// A pair of stitched bands echoes the belt in the supplied artwork.
-struct BeltPrint: View {
-    var body: some View {
-        Canvas { context, size in
-            let unit = min(size.width * 0.53, size.height * 1.12)
-            let x = size.width - 0.70 * unit
-            let y = -0.10 * unit
-            func point(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
-                CGPoint(x: x + dx * unit, y: y + dy * unit)
-            }
-            for offset in [-0.38, 0.04] {
-                var band = Path()
-                band.move(to: point(0.65 + offset, -0.35))
-                band.addLine(to: point(0.15 + offset, 0.59))
-                band.addQuadCurve(to: point(0.23 + offset, 0.85), control: point(0.08 + offset, 0.73))
-                band.addLine(to: point(1.16 + offset, 1.74))
-                context.stroke(band, with: .color(TrainingStyle.chalk.opacity(0.12)), lineWidth: unit * 0.15)
-                for stitch in [-0.042, 0.042] {
-                    var seamContext = context
-                    seamContext.translateBy(x: stitch * unit, y: 0)
-                    seamContext.stroke(band, with: .color(TrainingStyle.beltPurple.opacity(0.80)),
-                                       style: StrokeStyle(lineWidth: max(0.85, unit * 0.006), lineCap: .round,
-                                                          dash: [unit * 0.023, unit * 0.014]))
-                }
-            }
-        }
-        .clipped()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        let width: CGFloat = large ? 232 : 182
+        Image("BrandLockup")
+            .resizable()
+            .renderingMode(.original)
+            .scaledToFit()
+            .frame(width: width, height: width * 328 / 1083.099616)
+            .accessibilityLabel("Matori")
     }
 }
 
@@ -184,9 +150,13 @@ struct SportPrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(isEnabled ? TrainingStyle.onPrimary : TrainingStyle.secondaryText)
-            .background(isEnabled ? TrainingStyle.primaryFill : TrainingStyle.elevated, in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(RoundedRectangle(cornerRadius: 10))
-            .opacity(configuration.isPressed ? 0.78 : 1)
+            .background(isEnabled ? TrainingStyle.action : TrainingStyle.elevated, in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                if configuration.isPressed && isEnabled {
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(TrainingStyle.onPrimary, lineWidth: 2)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12))
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.23, dampingFraction: 0.84), value: configuration.isPressed)
     }
@@ -198,10 +168,10 @@ struct TrainingTextButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
+            .underline(configuration.isPressed && isEnabled)
             .frame(minWidth: 44, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
             .foregroundStyle(isEnabled ? TrainingStyle.action : TrainingStyle.secondaryText)
-            .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 
@@ -224,7 +194,7 @@ struct SportChip: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 6)
         .foregroundStyle(selected ? TrainingStyle.onPrimary : TrainingStyle.secondaryText)
-        .background(selected ? TrainingStyle.primaryFill : TrainingStyle.surface, in: Capsule())
+        .background(selected ? TrainingStyle.action : TrainingStyle.surface, in: Capsule())
     }
 }
 

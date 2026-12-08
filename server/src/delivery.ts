@@ -26,6 +26,8 @@ class DeliveryError extends Error {}
 
 function createMailSender(config: Config) {
   const address = config.smtpUrl && config.mailFrom ? new URL(config.smtpUrl) : undefined;
+  const configuredFrom = config.mailFrom?.trim() ?? "";
+  const from = { name: "Matori", address: configuredFrom.match(/<([^<>]+)>$/)?.[1].trim() ?? configuredFrom };
   const secure = address?.protocol === "smtps:";
   const smtp = address ? nodemailer.createTransport({
     host: address.hostname, port: address.port ? Number(address.port) : secure ? 465 : 587, secure,
@@ -40,9 +42,9 @@ function createMailSender(config: Config) {
     const verify = payload.purpose === "verify";
     const url = new URL(verify ? "/verify" : "/reset-password", config.publicOrigin);
     url.hash = new URLSearchParams({ token: unseal(config.secret, payload.sealedToken) }).toString();
-    const subject = verify ? "Подтвердите почту в iBorcuha" : "Сброс пароля в iBorcuha";
+    const subject = verify ? "Подтвердите почту в Matori" : "Сброс пароля в Matori";
     const instructions = verify
-      ? "Откройте ссылку в iBorcuha на устройстве, где регистрировались. Если вы открыли её на другом устройстве, введите пароль, указанный при регистрации."
+      ? "Откройте ссылку в Matori на устройстве, где регистрировались. Если вы открыли её на другом устройстве, введите пароль, указанный при регистрации."
       : "Откройте ссылку, чтобы задать новый пароль.";
     const text = `${subject}\n\n${url.href}\n\n${instructions}\n\nЕсли вы не отправляли запрос, проигнорируйте это письмо.`;
 
@@ -55,7 +57,7 @@ function createMailSender(config: Config) {
     if (!smtp) throw new DeliveryError("smtp_not_configured");
     try {
       const result = await smtp.sendMail({
-        from: config.mailFrom, to: item.email, subject, text, messageId: `<${item.id}@${config.publicOrigin.hostname}>`,
+        from, to: item.email, subject, text, messageId: `<${item.id}@${config.publicOrigin.hostname}>`,
       });
       if (!result.accepted.length) throw new DeliveryError("smtp_recipient_rejected");
       return "sent";
@@ -167,7 +169,11 @@ export function createDelivery(pool: Pool, config: Config, report: (code: string
       AND s.revoked_at IS NULL AND s.expires_at>now() AND COALESCE(n.${kind},true)`,
     [item.device_token, item.account_id]);
     if (!device || !await canReceive(db, item, payload)) return "discard";
-    const result = await apns(device.token, device.environment, payload, item.id);
+    // Jobs queued before the rename may still contain the former announcement text.
+    const notification = kind === "announcements" && payload.body === "Откройте iBorcuha, чтобы прочитать"
+      ? { ...payload, body: "Откройте Matori, чтобы прочитать" }
+      : payload;
+    const result = await apns(device.token, device.environment, notification, item.id);
     if (result.status === 200) return "sent";
     if (result.status === 410 || result.reason === "BadDeviceToken") {
       await db.query("DELETE FROM devices WHERE token=$1 AND account_id=$2 AND session_id=$3",

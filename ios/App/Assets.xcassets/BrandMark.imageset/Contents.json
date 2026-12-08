@@ -1,8 +1,18 @@
 {
   "images": [
     {
-      "filename": "BrandMark.jpg",
+      "filename": "matori-mark-primary.svg",
       "idiom": "universal"
+    },
+    {
+      "filename": "matori-mark-reverse.svg",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
     }
   ],
   "info": {
@@ -10,6 +20,7 @@
     "version": 1
   },
   "properties": {
+    "preserves-vector-representation": true,
     "template-rendering-intent": "original"
   }
 }

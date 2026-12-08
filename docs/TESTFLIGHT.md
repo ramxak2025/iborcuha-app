@@ -1,6 +1,6 @@
 # Внутренний TestFlight
 
-Для iBorcuha используйте запись App Store Connect с bundle ID `ru.iborcuha.app` и явный App ID в команде Apple Developer. Если записи приложения ещё нет, создайте её в App Store Connect с платформой iOS. [Создание записи приложения](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
+Для Matori используйте [существующую запись в App Store Connect](https://appstoreconnect.apple.com/apps/6843556311/testflight), созданную под именем iBorcuha. Bundle ID приложения `ru.iborcuha.app`, команда Apple Developer `98SHYK65HQ`.
 
 У профиля App Store Connect для этого App ID должны быть включены Push Notifications и entitlement `aps-environment = production`. Номер сборки должен быть новым для версии приложения.
 
@@ -21,7 +21,7 @@ xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
 
 Для операций через Apple используйте закреплённую в Xcode учётную запись или передайте `xcodebuild` параметры `-authenticationKeyPath`, `-authenticationKeyID` и `-authenticationKeyIssuerID`. Храните ключ вне репозитория.
 
-Для экспорта задайте в ExportOptions.plist `method = app-store-connect` и `testFlightInternalTestingOnly = true`. Для прямой отправки через `xcodebuild -exportArchive` используйте `destination = upload` и `manageAppVersionAndBuildNumber = false`. В Xcode Organizer соответствующий вариант называется TestFlight Internal Only. [Загрузка сборки в App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds)
+Для сборки, которую нужно назначить внутренней группе и прикрепить к версии App Store, задайте в ExportOptions.plist `method = app-store-connect`, `testFlightInternalTestingOnly = false` и `manageAppVersionAndBuildNumber = false`. Для прямой отправки через `xcodebuild -exportArchive` используйте `destination = upload`. После обработки сборки проверьте `APP_STORE_ELIGIBLE` и назначьте сборку группе «Внутреннее тестирование». Для исключительно внутренней сборки используется отдельный вариант TestFlight Internal Only с `testFlightInternalTestingOnly = true`. [Загрузка сборки в App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds)
 
 В экспортированном пакете проверьте bundle ID, версию, номер сборки, URL производственного API, подпись Apple Distribution и совпадение `aps-environment` с `BorcuhaAPNSEnvironment` в упакованном Info.plist. После обработки сборки Apple проверьте её статус в TestFlight и наличие в выбранной внутренней группе. Участники группы получают доступ через TestFlight. [Внутренние тестировщики](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
 
@@ -40,6 +40,59 @@ xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
 Архив и IPA собраны из проверенного состояния каталога `ios/App` с отпечатком `b5971f5d7b0adf745e7d1c532b6c7cb045275bf3135d54a95e5ba606ed03907b`. Локальный IPA находится в `artifacts/testflight/1.0-2-astra-purple/export/iBorcuha.ipa`. SHA-256 файла `c23be8c9866d7671d478f39dd6648c6e48444ffb53beef27ddcd453566d6ad6b`. Apple приняла загрузку TestFlight Internal Only, идентификатор доставки `24523fde-b5b2-411d-aaf9-7297907331c2`.
 
 App Store Connect завершил обработку с результатами `COMPLETE` и `VALID`. Сборка с аудиторией `INTERNAL_ONLY` назначена группе «Внутреннее тестирование». Статус TestFlight `IN_BETA_TESTING`. У единственного тестировщика, владельца аккаунта, статус `INVITED`. Apple выдала одно предупреждение о переходе на iOS 27 SDK с апреля 2027 года. [Группа и сборки в App Store Connect](https://appstoreconnect.apple.com/apps/6843556311/testflight)
+
+## Matori 1.0 (3)
+
+Сборка подготовлена для карточки App Store и внутреннего TestFlight. Подписанный архив и локальный IPA лежат в игнорируемом каталоге `artifacts/app-store/1.0-3/`. Отпечаток каталога `ios/App` после визуальной проверки — `1000bef7d65d73f1bd3d993b05ee0085f0a35c5532ea6f2f3b43435d8aa4c25b`. Отпечаток исходников архива с конфигурацией XcodeGen и BorcuhaCore — `ca234aabfabd8de68537335ab639d6a9c956819876f1c33c8a4de9e863d33dee`. SHA-256 локального IPA — `5f46094931216fc971460ab0359b98e954d4add450517f8f7a3db603d1990323`.
+
+В архиве подтверждены подпись Apple Distribution, production push, сохранённый bundle ID и прежняя схема входа, имя Matori, три варианта иконки, шрифт Golos Text с лицензией, манифест конфиденциальности и совпадение UUID бинарника arm64 с dSYM. Во время загрузки Apple приняла iOS 26.5 SDK и предупредила о требовании iOS 27 SDK с апреля 2027 года.
+
+### Карточка App Store
+
+У версии iOS 1.0 одна локаль `ru`. Название — Matori, подзаголовок — «Для клубов единоборств», основная категория — «Спорт». Ключевые слова сохранены как `борьба,грэпплинг,самбо,bjj,тренер,клуб`. Указаны рабочие [страница поддержки](https://62.217.182.252/support) и [политика конфиденциальности](https://62.217.182.252/privacy).
+
+Промотекст в карточке
+
+> Тренерам — расписание, посещаемость и учёт оплат. Спортсменам — тренировки, абонементы и история занятий.
+
+Описание в карточке
+
+> Matori — приложение для тренеров и спортсменов клубов BJJ, грэпплинга, самбо и борьбы.
+>
+> Тренер ведёт группы и расписание, отмечает посещения вручную или открывает отметку по QR-коду. Можно выдавать абонементы на период и на определённое число посещений и записывать полученные оплаты.
+>
+> Спортсмен пользуется своим аккаунтом, может подключить нескольких тренеров, смотрит расписание и историю занятий, отмечается по QR-коду и видит срок действия абонемента или остаток посещений.
+>
+> В группах доступны объявления и учебные видео. В разделе «Прогресс» спортсмен ведёт личные записи о весе, поясах, разрядах и достижениях.
+
+В русской карточке сохранены два набора по пять скриншотов из приложения. Для каждого файла App Store Connect подтвердил статус `COMPLETE`, разрешение и совпадение MD5.
+
+| Устройство | Разрешение | Тип в App Store Connect | ID набора |
+| --- | --- | --- | --- |
+| iPhone 17 Pro | 1206 × 2622 | `APP_IPHONE_61` | `229286f5-7e7f-4ac6-85d3-2bf9bdc92b9f` |
+| iPhone 17 Pro Max | 1320 × 2868 | `APP_IPHONE_67` | `7ca3fcee-0aa7-456e-b97e-3db17817c290` |
+
+Кадры в обоих наборах расположены в следующем порядке.
+
+1. Главная тренера — `01-coach-home.png`.
+2. Посещаемость тренировки — `02-coach-attendance-current.png` для iPhone 17 Pro, `02-coach-attendance.png` для iPhone 17 Pro Max.
+3. Расписание спортсмена — `03-athlete-schedule.png`.
+4. Прогресс спортсмена — `04-athlete-progress.png`.
+5. Финансы тренера — `05-coach-finance.png`.
+
+Версия iOS 1.0 в [App Store Connect](https://appstoreconnect.apple.com/apps/6843556311/distribution) имеет статус `PREPARE_FOR_SUBMISSION`. У неё выбрана сборка 1.0 (3). По данным App Store Connect, этой версии ещё не было в публичной витрине. На App Review она не отправлялась. До первого публичного релиза нужно заполнить сведения о правообладателе, возрастной рейтинг, декларации прав и конфиденциальности, данные для проверки входа и параметры распространения.
+
+### Внутренний TestFlight
+
+Apple завершила обработку пакета `6aaeaf25-5929-4901-aa06-5acd809d3f90` со статусом `COMPLETE`. Сборка `VALID` и `APP_STORE_ELIGIBLE`. Она назначена существующей группе «Внутреннее тестирование», а App Store Connect подтвердил статус `IN_BETA_TESTING`. Проверена новая иконка сборки в App Store Connect. [Группа и сборки в App Store Connect](https://appstoreconnect.apple.com/apps/6843556311/testflight)
+
+В русской локали TestFlight сохранено описание
+
+> Matori помогает тренерам клубов единоборств вести группы, расписание, посещаемость и учёт оплат за абонементы. Спортсмены смотрят тренировки, объявления и учебные видео своих групп, следят за абонементами и ведут личные записи о прогрессе.
+
+Текст «Что тестировать» для сборки 1.0 (3)
+
+> Проверьте вход и восстановление сессии, расписание, отметку посещения вручную и по QR-коду, отображение абонементов и записанных оплат. Проверьте новое имя и иконку Matori.
 
 ## Push в TestFlight
 

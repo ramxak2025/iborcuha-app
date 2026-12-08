@@ -182,9 +182,9 @@ private struct MaterialVideoCover: View {
                 if url != nil {
                     Image(systemName: "play.fill")
                         .font(compact ? .caption2 : .body)
-                        .foregroundStyle(TrainingStyle.paper)
+                        .foregroundStyle(TrainingStyle.ivory)
                         .frame(width: compact ? 25 : 39, height: compact ? 25 : 39)
-                        .background(TrainingStyle.printInk, in: Circle())
+                        .background(TrainingStyle.graphite, in: Circle())
                         .padding(compact ? 5 : 12)
                 }
             }
@@ -193,25 +193,12 @@ private struct MaterialVideoCover: View {
     }
 
     private var providerCover: some View {
-        TrainingStyle.paper
-            .overlay {
-                Canvas { context, size in
-                    let step = size.width * 0.075
-                    for i in 0..<4 {
-                        let shift = CGFloat(i) * step
-                        var frame = Path()
-                        frame.move(to: CGPoint(x: size.width * 0.51 + shift, y: -4))
-                        frame.addLine(to: CGPoint(x: size.width * 0.36 + shift, y: size.height * 0.78))
-                        frame.addLine(to: CGPoint(x: size.width * 0.93 + shift, y: size.height * 0.78))
-                        frame.addLine(to: CGPoint(x: size.width * 1.08 + shift, y: -4))
-                        context.stroke(frame, with: .color(TrainingStyle.printInk.opacity(0.28)), lineWidth: 1)
-                    }
-                }
-            }
+        TrainingStyle.elevated
             .overlay(alignment: .bottomLeading) {
                 if !compact {
-                    Text(provider).font(TrainingStyle.display(.title3))
-                        .foregroundStyle(TrainingStyle.printInk).padding(14)
+                    Text(provider).font(.headline)
+                        .foregroundStyle(.primary)
+                        .padding(14)
                 }
             }
     }
