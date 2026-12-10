@@ -35,5 +35,5 @@ schemes:
     test:
       config: Debug
       targets: [HealthMaterialsSmoke]
-      language: ru
-      region: RU
+      language: en
+      region: US

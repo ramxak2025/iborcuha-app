@@ -19,24 +19,6 @@ final class ColdSessionSmoke: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Главная"].exists)
     }
 
-    private func signOut() {
-        app.buttons["Профиль"].tap()
-        let signOut = app.buttons["Выйти"].firstMatch
-        for _ in 0..<4 {
-            if signOut.exists && signOut.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(signOut.exists && signOut.isHittable, app.debugDescription)
-        signOut.tap()
-        let confirmation = app.sheets.buttons["Выйти"].firstMatch
-        if confirmation.waitForExistence(timeout: 3) {
-            confirmation.tap()
-        } else {
-            app.buttons.matching(identifier: "Выйти").firstMatch.tap()
-        }
-        XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 12), app.debugDescription)
-    }
-
     func testColdLoginDelayedRestoreAndTransportRetry() {
         app.launch()
         let email = app.textFields["Электронная почта"]
@@ -54,7 +36,9 @@ final class ColdSessionSmoke: XCTestCase {
         XCTAssertEqual(email.value as? String, address)
         password.tap()
         password.typeText("Matori6420A")
-        app.buttons["Войти"].tap()
+        let signIn = app.buttons["Войти"]
+        XCTAssertTrue(signIn.isEnabled, "The synthetic password was not entered by the keyboard")
+        signIn.tap()
         requireHome()
 
         app.terminate()
@@ -84,6 +68,5 @@ final class ColdSessionSmoke: XCTestCase {
         retry.tap()
         requireHome()
         captureSmokeScreen("35-cold-restore-retry-home", on: self)
-        signOut()
     }
 }

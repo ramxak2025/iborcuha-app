@@ -49,7 +49,9 @@ final class HealthMaterialsSmoke: XCTestCase {
             let password = app.secureTextFields["Пароль"]
             tap(password)
             password.typeText("Matori6420A")
-            tap(app.buttons["Войти"])
+            let signIn = app.buttons["Войти"]
+            XCTAssertTrue(signIn.isEnabled, "The synthetic password was not entered by the keyboard")
+            tap(signIn)
         }
         let name = role == "coach" ? "Тренер QA" : "Спортсмен QA"
         XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 25), app.debugDescription)
