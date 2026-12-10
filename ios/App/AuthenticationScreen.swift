@@ -5,7 +5,7 @@ struct AuthenticationScreen: View {
     private enum Stage { case login, register, verify, forgot }
     private enum Field { case name, email, password }
     @FocusState private var focus: Field?
-
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model
     @State private var stage: Stage = .login
     @State private var email = ""
@@ -31,7 +31,25 @@ struct AuthenticationScreen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    brand
+                    if stage == .login {
+                        if typeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 6) {
+                                MatoriLaunchMasthead()
+                                serviceDescription.padding(.horizontal, 24)
+                            }
+                        } else {
+                            ZStack(alignment: .topLeading) {
+                                MatoriLaunchMasthead()
+                                serviceDescription
+                                    .padding(.leading, 24)
+                                    .padding(.trailing, 128)
+                                    .padding(.top, 80)
+                            }
+                        }
+                    } else {
+                        brand.padding(.horizontal, 24).padding(.top, 24)
+                    }
+                    if stage == .login && model.roundTimer.isActive { timerButton.padding(.horizontal, 24) }
                     VStack(alignment: .leading, spacing: 13) {
                         Text(title).font(TrainingStyle.display).accessibilityAddTraits(.isHeader)
                         if let status = status ?? model.authNotice { Text(status).foregroundStyle(.secondary) }
@@ -110,23 +128,17 @@ struct AuthenticationScreen: View {
                         }
                     }
                     .disabled(action.busy)
-                    if stage == .login {
-                        Button {
-                            focus = nil
-                            model.roundTimer.requestOpen()
-                        } label: {
-                            Label(model.roundTimer.isActive ? "Вернуться к таймеру" : "Таймер без входа",
-                                  systemImage: "timer")
-                        }
-                        .buttonStyle(TrainingTextButtonStyle())
+                    .padding(.horizontal, 24)
+                    if stage == .login && !model.roundTimer.isActive {
+                        timerButton.padding(.horizontal, 24)
                     }
                 }
-                .padding(24)
+                .padding(.bottom, 24)
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(TrainingStyle.canvas.ignoresSafeArea())
+            .background((stage == .login ? Color("LaunchCanvas") : TrainingStyle.canvas).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
         }
         .task {
@@ -154,12 +166,27 @@ struct AuthenticationScreen: View {
         return VStack(alignment: .leading, spacing: 8) {
             BrandSignature(large: firstContact)
             if firstContact {
-                Text("Сервис для управления клубом и тренировками.")
-                    .font(.custom("GolosText-Regular", size: 16, relativeTo: .body))
-                    .foregroundStyle(TrainingStyle.secondaryText)
+                serviceDescription
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var serviceDescription: some View {
+        Text("Сервис для управления клубом и тренировками.")
+            .font(.custom("GolosText-Regular", size: 16, relativeTo: .body))
+            .foregroundStyle(TrainingStyle.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var timerButton: some View {
+        Button {
+            focus = nil
+            model.roundTimer.requestOpen()
+        } label: {
+            Label(model.roundTimer.isActive ? "Вернуться к таймеру" : "Таймер без входа", systemImage: "timer")
+        }
+        .buttonStyle(TrainingTextButtonStyle())
     }
 
     private func input<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
@@ -238,7 +265,7 @@ struct AuthenticationScreen: View {
         switch stage {
         case .login:
             do {
-                model.didAuthenticate(try await client.login(email: email.trimmed, password: password))
+                try await model.login(email: email.trimmed, password: password)
             } catch let error as BorcuhaError where error.code == "EMAIL_UNVERIFIED" {
                 change(to: .verify)
                 pending = try await client.pendingRegistration()

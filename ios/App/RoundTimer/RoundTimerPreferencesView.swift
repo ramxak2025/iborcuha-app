@@ -54,16 +54,3 @@ struct RoundTimerPreferencesView: View {
         .presentationDragIndicator(.visible)
     }
 }
-
-struct RoundTimerRestoreView: View {
-    var body: some View {
-        VStack(spacing: 24) {
-            ProgressView("Вход в Matori…")
-            RoundTimerHomeEntry()
-        }
-        .padding(24)
-        .frame(maxWidth: 480)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(TrainingStyle.canvas.ignoresSafeArea())
-    }
-}

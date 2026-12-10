@@ -92,6 +92,10 @@ public extension RefreshTokenStore {
 }
 
 public struct KeychainRefreshTokenStore: RefreshTokenStore {
+    public struct LocalSession: Sendable {
+        public let accountID: String?
+    }
+
     private let service: String
     private let account: String
 
@@ -112,7 +116,12 @@ public struct KeychainRefreshTokenStore: RefreshTokenStore {
 
     /// This metadata identifies the local owner of a token. It cannot authenticate the account.
     public func localAccountID() throws -> String? {
-        try credential()?.accountID
+        try localSession()?.accountID
+    }
+
+    /// A legacy token is still a stored session when its local owner is unknown.
+    public func localSession() throws -> LocalSession? {
+        try credential().map { LocalSession(accountID: $0.accountID) }
     }
 
     private func credential() throws -> (token: String, accountID: String?)? {
