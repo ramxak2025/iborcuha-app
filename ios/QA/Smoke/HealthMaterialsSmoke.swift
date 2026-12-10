@@ -48,7 +48,7 @@ final class HealthMaterialsSmoke: XCTestCase {
             XCTAssertEqual(email.value as? String, address, "The synthetic email was changed by keyboard input")
             let password = app.secureTextFields["Пароль"]
             tap(password)
-            password.typeText("Matori6420A")
+            password.typeText("6420642064")
             let signIn = app.buttons["Войти"]
             XCTAssertTrue(signIn.isEnabled, "The synthetic password was not entered by the keyboard")
             tap(signIn)

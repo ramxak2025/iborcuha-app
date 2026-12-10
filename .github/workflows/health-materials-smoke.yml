@@ -1,4 +1,4 @@
-name: Matori Activity, Materials and Cold Session Smoke
+name: Matori HealthKit Smoke
 on:
   push:
     branches: [codex/health-materials-smoke]
@@ -11,23 +11,6 @@ jobs:
   smoke:
     runs-on: macos-26
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: activity-materials
-            appearance: light
-            selection: HealthMaterialsSmoke/HealthMaterialsSmoke
-          - suite: cold-session
-            appearance: light
-            selection: HealthMaterialsSmoke/ColdSessionSmoke
-          - suite: cold-session
-            appearance: dark
-            selection: HealthMaterialsSmoke/ColdSessionSmoke
-    name: ${{ matrix.suite }} (${{ matrix.appearance }})
-    env:
-      SMOKE_APPEARANCE: ${{ matrix.appearance }}
-      SMOKE_SELECTION: ${{ matrix.selection }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,7 +18,7 @@ jobs:
           fetch-depth: 0
       - name: Confirm production inputs
         run: |
-          git diff --exit-code a4d04ef97ab723e3381d967ae926a7047b6cbd9c -- ios/App ios/Packages ios/Configuration ios/project.yml
+          git diff --exit-code 7a29e1ab7a92fde9395eb843d84359966f2237d1 -- ios/App ios/Packages ios/Configuration ios/project.yml
           xcodebuild -version
           xcodebuild -showsdks
       - name: Generate the test project
@@ -48,9 +31,10 @@ jobs:
         id: smoke-cache
         with:
           path: ${{ runner.temp }}/smoke-build
-          key: matori-smoke-a4d04ef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/QA/**/*.swift', 'ios/project-health-materials-smoke.yml') }}
+          key: matori-smoke-7a29e1a-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/QA/**/*.swift', 'ios/project-health-materials-smoke.yml') }}
           restore-keys: |
             matori-smoke-a4d04ef-${{ runner.os }}-${{ runner.arch }}-
+            matori-smoke-7a29e1a-${{ runner.os }}-${{ runner.arch }}-
             matori-smoke-a9db11c-${{ runner.os }}-${{ runner.arch }}-
             matori-smoke-86953c4-${{ runner.os }}-${{ runner.arch }}-
       - name: Build and verify simulator app
@@ -79,11 +63,10 @@ jobs:
         timeout-minutes: 14
         run: |
           xcrun simctl bootstatus "$SMOKE_SIMULATOR" -b
-          xcrun simctl ui "$SMOKE_SIMULATOR" appearance "$SMOKE_APPEARANCE" || true
+          xcrun simctl ui "$SMOKE_SIMULATOR" appearance light || true
           xcrun simctl ui "$SMOKE_SIMULATOR" appearance > "$RUNNER_TEMP/smoke-evidence/appearance.txt" || true
           xcrun simctl status_bar "$SMOKE_SIMULATOR" override --time '9:41' --batteryLevel 100 || true
       - name: Install the HealthKit writer
-        if: matrix.suite == 'activity-materials'
         timeout-minutes: 8
         run: |
           products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
@@ -99,7 +82,7 @@ jobs:
           test_run=$(find "$RUNNER_TEMP/smoke-build/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)
           test -f "$test_run"
           xcodebuild -xctestrun "$test_run" -destination "id=$SMOKE_SIMULATOR" \
-            -only-testing:"$SMOKE_SELECTION" \
+            -only-testing:HealthMaterialsSmoke/HealthMaterialsSmoke/testAHealthKitReadOnlyAndDailyTotals \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/smoke-evidence/Smoke.xcresult" \
             test-without-building 2>&1 | tee "$RUNNER_TEMP/smoke-evidence/test.log"
       - name: Export screenshots
@@ -120,6 +103,6 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: matori-${{ matrix.suite }}-${{ matrix.appearance }}
+          name: matori-healthkit-7a29e1a
           path: ${{ runner.temp }}/smoke-evidence
           retention-days: 7

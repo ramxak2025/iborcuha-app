@@ -35,7 +35,7 @@ final class ColdSessionSmoke: XCTestCase {
         email.typeText(address)
         XCTAssertEqual(email.value as? String, address)
         password.tap()
-        password.typeText("Matori6420A")
+        password.typeText("6420642064")
         let signIn = app.buttons["Войти"]
         XCTAssertTrue(signIn.isEnabled, "The synthetic password was not entered by the keyboard")
         signIn.tap()

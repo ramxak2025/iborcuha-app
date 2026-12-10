@@ -14,7 +14,7 @@ GROUPS = [
          location="Зал QA", scheduleText="", memberCount=1),
 ]
 ROLES_BY_EMAIL = {f"{role}@example.test": role for role in ("athlete", "coach")}
-QA_PASSWORD = "Matori6420A"
+QA_PASSWORD = "6420642064"
 COLD_EMAIL = "cold-athlete@example.test"
 COLD_NAME = "Спортсмен холодный вход QA"
 COLD_DELAY_SECONDS = 7
