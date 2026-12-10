@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Confirm production inputs
         run: |
           git diff --exit-code c1baeda -- ios/App ios/Packages ios/Configuration ios/project.yml
