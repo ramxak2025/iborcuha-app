@@ -7,6 +7,7 @@ struct RoundTimerNotificationRoute: Sendable {
 
     let account: String
     let sessionID: UUID
+    let notificationID: String?
 
     static func owns(_ identifier: String) -> Bool {
         identifier.hasPrefix(prefix)
@@ -15,13 +16,16 @@ struct RoundTimerNotificationRoute: Sendable {
     init(account: String, sessionID: UUID) {
         self.account = account
         self.sessionID = sessionID
+        notificationID = nil
     }
 
     init?(identifier: String) {
         guard Self.owns(identifier) else { return nil }
         let components = identifier.dropFirst(Self.prefix.count).split(separator: ".")
         guard components.count == 4, let id = UUID(uuidString: String(components[1])) else { return nil }
-        self.init(account: String(components[0]), sessionID: id)
+        account = String(components[0])
+        sessionID = id
+        notificationID = identifier
     }
 
     func identifier(revision: UUID, index: Int) -> String {
