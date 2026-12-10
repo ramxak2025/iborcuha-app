@@ -110,6 +110,16 @@ struct AuthenticationScreen: View {
                         }
                     }
                     .disabled(action.busy)
+                    if stage == .login {
+                        Button {
+                            focus = nil
+                            model.roundTimer.requestOpen()
+                        } label: {
+                            Label(model.roundTimer.isActive ? "Вернуться к таймеру" : "Таймер без входа",
+                                  systemImage: "timer")
+                        }
+                        .buttonStyle(TrainingTextButtonStyle())
+                    }
                 }
                 .padding(24)
                 .frame(maxWidth: 520)

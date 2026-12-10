@@ -83,7 +83,12 @@ public enum BorcuhaError: LocalizedError, Sendable, Equatable {
 public protocol RefreshTokenStore: Sendable {
     func read() throws -> String?
     func save(_ token: String) throws
+    func save(_ token: String, accountID: String) throws
     func clear() throws
+}
+
+public extension RefreshTokenStore {
+    func save(_ token: String, accountID: String) throws { try save(token) }
 }
 
 public struct KeychainRefreshTokenStore: RefreshTokenStore {
@@ -102,25 +107,45 @@ public struct KeychainRefreshTokenStore: RefreshTokenStore {
     }
 
     public func read() throws -> String? {
+        try credential()?.token
+    }
+
+    /// This metadata identifies the local owner of a token. It cannot authenticate the account.
+    public func localAccountID() throws -> String? {
+        try credential()?.accountID
+    }
+
+    private func credential() throws -> (token: String, accountID: String?)? {
         var query = query
         query[kSecReturnData as String] = true
+        query[kSecReturnAttributes as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data,
+        guard status == errSecSuccess, let attributes = item as? [String: Any],
+              let data = attributes[kSecValueData as String] as? Data,
               let token = String(data: data, encoding: .utf8), !token.isEmpty
         else { throw BorcuhaError.credentialsUnavailable }
-        return token
+        let accountID = (attributes[kSecAttrGeneric as String] as? Data)
+            .flatMap { String(data: $0, encoding: .utf8) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        return (token, accountID)
     }
 
     public func save(_ token: String) throws {
-        let data = Data(token.utf8)
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        try save(token, accountID: "")
+    }
+
+    public func save(_ token: String, accountID: String) throws {
+        let value: [String: Any] = [
+            kSecValueData as String: Data(token.utf8),
+            kSecAttrGeneric as String: Data(accountID.utf8)
+        ]
+        let status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw BorcuhaError.credentialsUnavailable }
-        var attributes = query
-        attributes[kSecValueData as String] = data
+        var attributes = query.merging(value) { _, value in value }
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
         else { throw BorcuhaError.credentialsUnavailable }

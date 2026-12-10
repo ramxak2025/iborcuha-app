@@ -134,7 +134,7 @@ public actor BorcuhaClient {
         let result: Session = try await send("POST", ["auth", "login"], body: Input(email: email, password: password))
         try Task.checkCancellation()
         try checkGeneration(started)
-        try tokenStore.save(result.refreshToken)
+        try tokenStore.save(result.refreshToken, accountID: result.user.id)
         generation = UUID()
         pendingRefresh = nil
         suppressRestore = false
@@ -195,7 +195,7 @@ public actor BorcuhaClient {
         case .success(let updated):
             if pendingRefresh?.id == refresh.id {
                 pendingRefresh = nil
-                do { try tokenStore.save(updated.refreshToken) } catch {
+                do { try tokenStore.save(updated.refreshToken, accountID: updated.user.id) } catch {
                     try? clearSession()
                     throw error
                 }
@@ -208,7 +208,9 @@ public actor BorcuhaClient {
                 pendingRefresh = nil
                 if let failure = error as? BorcuhaError, case .server(let status, _, _) = failure,
                    status == 401 || status == 403 {
-                    try clearSession(expired: true)
+                    // The server already rejected this token. Keep the session invalid even
+                    // if the device temporarily cannot delete its Keychain entry.
+                    try? clearSession(expired: true)
                     throw BorcuhaError.unauthenticated
                 }
             }

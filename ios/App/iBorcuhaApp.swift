@@ -28,16 +28,16 @@ enum TrainingAppearance: String, CaseIterable, Identifiable {
 @main
 struct iBorcuhaApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = AppModel()
+    @State private var showsRoundTimer = false
     @AppStorage(TrainingAppearance.key) private var appearance = TrainingAppearance.system
 
     var body: some Scene {
         WindowGroup {
             Group {
                 if model.restoring {
-                    ProgressView("Вход в Matori…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(TrainingStyle.canvas.ignoresSafeArea())
+                    RoundTimerRestoreView()
                 } else if model.account != nil {
                     TrainingTabs()
                         .id(model.account?.id)
@@ -45,12 +45,32 @@ struct iBorcuhaApp: App {
                     AuthenticationScreen()
                 }
             }
+            .fullScreenCover(isPresented: $showsRoundTimer, onDismiss: {
+                model.roundTimer.setTimerVisible(false)
+            }) {
+                RoundTimerView()
+                    .environment(model.roundTimer)
+            }
             .preferredColorScheme(appearance.colorScheme)
             .environment(model)
+            .environment(model.roundTimer)
+            .onChange(of: model.roundTimer.openRequestID, initial: true) { _, request in
+                if let request {
+                    showsRoundTimer = true
+                    model.roundTimer.consumeOpenRequest(request)
+                }
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                model.roundTimer.setSceneActive(phase == .active)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                model.roundTimer.wallClockDidChange()
+            }
             .tint(TrainingStyle.action)
             .task {
                 notifications.onToken = { token in await model.registerNotificationToken(token) }
                 notifications.onRegistrationFailure = { model.didFailPushRegistration() }
+                notifications.onTimerRoute = { route in model.roundTimer.resolveNotificationRoute(route) }
                 await model.restore()
             }
             .onOpenURL { url in model.open(url) }
@@ -62,6 +82,16 @@ struct iBorcuhaApp: App {
 final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     var onToken: ((String) async -> Void)?
     var onRegistrationFailure: (() -> Void)?
+    var onTimerRoute: ((RoundTimerNotificationRoute) -> Void)? {
+        didSet {
+            if let route = pendingTimerRoute {
+                pendingTimerRoute = nil
+                onTimerRoute?(route)
+            }
+        }
+    }
+
+    private var pendingTimerRoute: RoundTimerNotificationRoute?
 
     func application(
         _ application: UIApplication,
@@ -84,7 +114,25 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        if RoundTimerNotificationRoute.owns(notification.request.identifier) { return [] }
+        return [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let route = RoundTimerNotificationRoute(identifier: response.notification.request.identifier) else { return }
+        await openTimer(route)
+    }
+
+    private func openTimer(_ route: RoundTimerNotificationRoute) {
+        if let onTimerRoute {
+            onTimerRoute(route)
+        } else {
+            pendingTimerRoute = route
+        }
     }
 }
 
@@ -104,7 +152,16 @@ enum ServicePage: String, CaseIterable {
 final class AppModel {
     let client: BorcuhaClient?
     private let apiURL: URL?
-    var account: Account?
+    let roundTimer: RoundTimerController
+    var account: Account? {
+        didSet {
+            if let account, let apiURL {
+                roundTimer.authenticate(origin: apiURL, id: account.id)
+            } else if oldValue != nil {
+                roundTimer.signOut()
+            }
+        }
+    }
     var role: Role = .athlete
     var restoring = true
     var restoreError: String?
@@ -116,10 +173,15 @@ final class AppModel {
         let address = Bundle.main.object(forInfoDictionaryKey: "BorcuhaAPIBaseURL") as? String
         if let address, let url = URL(string: address), BorcuhaClient.isSupportedBaseURL(url) {
             apiURL = url
-            client = BorcuhaClient(baseURL: url)
+            let credentials = KeychainRefreshTokenStore(account: url.absoluteString)
+            client = BorcuhaClient(baseURL: url, tokenStore: credentials)
+            let owner = (try? credentials.localAccountID())
+                .map { RoundTimerStorage.accountKey(origin: url, accountID: $0) }
+            roundTimer = RoundTimerController(offlineOwner: owner)
         } else {
             apiURL = nil
             client = nil
+            roundTimer = RoundTimerController()
         }
     }
 
@@ -138,8 +200,14 @@ final class AppModel {
         restoreError = nil
         defer { restoring = false }
         do {
+            if let apiURL,
+               let localID = try? KeychainRefreshTokenStore(account: apiURL.absoluteString).localAccountID() {
+                roundTimer.establishLocalOwner(RoundTimerStorage.accountKey(origin: apiURL, accountID: localID))
+            }
             if let restored = try await requireClient().restoreSession() {
                 didAuthenticate(restored)
+            } else if account == nil {
+                roundTimer.discardUnverifiedAccountRun()
             }
         } catch {
             restoreError = readableError(error)
@@ -166,7 +234,8 @@ final class AppModel {
         UserDefaults.standard.set(selected == .coach ? "coach" : "athlete", forKey: roleKey(account.id))
     }
 
-    func signOut() async {
+    func signOut(deletingLocalTimerData: Bool = false) async {
+        if deletingLocalTimerData { roundTimer.deleteAuthenticatedConfiguration() }
         account = nil
         role = .athlete
         pendingInvitation = nil

@@ -7,6 +7,7 @@ enum TrainingStyle {
     static let posterSurface = adaptive(light: 0xfbefe1, dark: 0x1a1820)
     static let posterInk = adaptive(light: 0x1a1820, dark: 0xfbefe1)
     static let violet = Color(red: 133 / 255, green: 27 / 255, blue: 249 / 255)
+    static let lightViolet = Color(red: 183 / 255, green: 148 / 255, blue: 255 / 255)
     static let graphite = Color(red: 26 / 255, green: 24 / 255, blue: 32 / 255)
     static let ivory = Color(red: 251 / 255, green: 239 / 255, blue: 225 / 255)
     static let canvas = Color(uiColor: .systemGroupedBackground)

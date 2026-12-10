@@ -160,7 +160,7 @@ private struct AccountDeleteSheet: View {
                 Task {
                     await action.run {
                         try await model.requireClient().deleteAccount(password: password)
-                        await model.signOut()
+                        await model.signOut(deletingLocalTimerData: true)
                         dismiss()
                     }
                 }

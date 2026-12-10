@@ -137,6 +137,39 @@ struct ClientTests {
     }
 
     @Test
+    func legacyRefreshTokenRestoresAndAcquiresLocalOwnershipMetadata() async throws {
+        let (client, transport, store) = try makeClient()
+        store.save("legacy-token")
+        #expect(store.accountID == nil)
+        let restored = try await client.restoreSession()
+        let account = try #require(restored)
+        #expect(store.accountID == account.id)
+        #expect(store.read() == "refresh-2")
+        #expect(await transport.refreshCount == 1)
+    }
+
+    @Test
+    func missingOrRevokedCredentialsAreDefinitiveButOfflineFailureKeepsOwnership() async throws {
+        let (missing, missingTransport, _) = try makeClient()
+        #expect(try await missing.restoreSession() == nil)
+        #expect(await missingTransport.refreshCount == 0)
+
+        let (revoked, _, revokedStore) = try makeClient(rejectRefresh: true)
+        revokedStore.save("revoked-token", accountID: "previous-owner")
+        #expect(try await revoked.restoreSession() == nil)
+        #expect(revokedStore.read() == nil)
+        #expect(revokedStore.accountID == nil)
+
+        let (offline, _, offlineStore) = try makeClient(offlineRefresh: true)
+        offlineStore.save("offline-token", accountID: "local-owner")
+        await #expect(throws: BorcuhaError.transport(.notConnectedToInternet)) {
+            try await offline.restoreSession()
+        }
+        #expect(offlineStore.read() == "offline-token")
+        #expect(offlineStore.accountID == "local-owner")
+    }
+
+    @Test
     func failedRefreshClearsLocalCredentials() async throws {
         let (client, transport, store) = try makeClient(rejectRefresh: true)
         _ = try await client.login(email: "athlete@example.com", password: "password01")
@@ -221,11 +254,13 @@ struct ClientTests {
         staleRequests: Int = 1,
         rejectRefresh: Bool = false,
         rejectLogin: Bool = false,
-        holdRefresh: Bool = false
+        holdRefresh: Bool = false,
+        offlineRefresh: Bool = false
     ) throws -> (BorcuhaClient, MockTransport, MemoryTokenStore) {
         let url = try #require(URL(string: "https://example.test/api/v1"))
         let transport = MockTransport(
-            staleRequests: staleRequests, rejectRefresh: rejectRefresh, rejectLogin: rejectLogin, holdRefresh: holdRefresh
+            staleRequests: staleRequests, rejectRefresh: rejectRefresh, rejectLogin: rejectLogin,
+            holdRefresh: holdRefresh, offlineRefresh: offlineRefresh
         )
         let store = MemoryTokenStore()
         return (BorcuhaClient(baseURL: url, transport: transport, tokenStore: store), transport, store)
@@ -233,10 +268,12 @@ struct ClientTests {
 }
 
 private final class MemoryTokenStore: RefreshTokenStore {
-    private let storage = OSAllocatedUnfairLock<String?>(initialState: nil)
+    private let storage = OSAllocatedUnfairLock<(token: String, accountID: String?)?>(initialState: nil)
 
-    func read() -> String? { storage.withLock { $0 } }
-    func save(_ token: String) { storage.withLock { $0 = token } }
+    var accountID: String? { storage.withLock { $0?.accountID } }
+    func read() -> String? { storage.withLock { $0?.token } }
+    func save(_ token: String) { storage.withLock { $0 = (token, nil) } }
+    func save(_ token: String, accountID: String) { storage.withLock { $0 = (token, accountID) } }
     func clear() { storage.withLock { $0 = nil } }
 }
 
@@ -245,6 +282,7 @@ private actor MockTransport: BorcuhaTransport {
     private let rejectRefresh: Bool
     private let rejectLogin: Bool
     private let holdRefresh: Bool
+    private let offlineRefresh: Bool
     private var staleCount = 0
     private var staleWaiters: [CheckedContinuation<Void, Never>] = []
     private var refreshWaiter: CheckedContinuation<Void, Never>?
@@ -256,11 +294,12 @@ private actor MockTransport: BorcuhaTransport {
     private(set) var verifyBodies: [[String: String]] = []
     private var registrationCount = 0
 
-    init(staleRequests: Int, rejectRefresh: Bool, rejectLogin: Bool, holdRefresh: Bool) {
+    init(staleRequests: Int, rejectRefresh: Bool, rejectLogin: Bool, holdRefresh: Bool, offlineRefresh: Bool = false) {
         self.staleRequests = staleRequests
         self.rejectRefresh = rejectRefresh
         self.rejectLogin = rejectLogin
         self.holdRefresh = holdRefresh
+        self.offlineRefresh = offlineRefresh
     }
 
     func waitForRefresh() async {
@@ -319,6 +358,7 @@ private actor MockTransport: BorcuhaTransport {
             refreshWaiter = nil
             if holdRefresh { await withCheckedContinuation { releaseWaiter = $0 } }
             if rejectRefresh { return try unauthorized(url) }
+            if offlineRefresh { throw URLError(.notConnectedToInternet) }
             return try response(url, body: session(2))
         case "/api/v1/auth/logout":
             let body = try #require(request.httpBody)

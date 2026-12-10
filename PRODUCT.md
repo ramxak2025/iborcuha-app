@@ -28,6 +28,12 @@ Athletes and martial-arts coaches. One account may be both. Athletes are indepen
 - Material library: YouTube/VK links, categories, group access. No video/file uploads.
 - Server-side authorization scopes every record. An athlete's personal account is never a child record deleted with a coach.
 
+## Athlete feature sequence
+
+1. **Round timer.** Give athletes a local interval timer they can use at the mat. A program defines preparation, work, rest and the number of rounds. Users can save programs and return to an active timer after locking the phone.
+2. **Apple Health.** The next planned stage is an optional view of steps and distance. Data types, date ranges and access permissions will be defined for that integration.
+3. **Training materials.** The following stage develops navigation in the existing library by technique, including arm submissions, leg submissions and guard passes. Materials retain the group access set by the coach.
+
 ## Brand Commitments
 
 The owner supplied Matori Brand Kit 1.0 on 8 December 2026 for the app, its web surfaces and its App Store listing. Write **Matori** in Latin script without inflection in Russian. Use the supplied outlined logos, icon artwork, type and colour roles. Branding and interaction decisions follow the kit and the implemented [design system](DESIGN.md).

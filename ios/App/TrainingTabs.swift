@@ -120,9 +120,15 @@ struct TrainingHome: View {
                 .accessibilityLabel("Профиль")
             }
             .padding(.top, 5)
+            if model.roundTimer.isActive {
+                RoundTimerHomeEntry()
+            }
             VStack(alignment: .leading, spacing: 4) {
                 nextTraining
                 quickActions
+            }
+            if !model.roundTimer.isActive {
+                RoundTimerHomeEntry()
             }
             if role == .coach {
                 if !needsGroup || nextSession != nil { groupSection }
