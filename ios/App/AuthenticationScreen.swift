@@ -16,6 +16,9 @@ struct AuthenticationScreen: View {
     @State private var action = ActionState()
     @State private var pending: PendingRegistration?
     @State private var loadedPending = false
+    @State private var formWasEdited = false
+    @State private var initialLookupSuperseded = false
+    @State private var pendingLookupError: String?
 
     private var emailValid: Bool {
         let parts = email.trimmed.split(separator: "@", omittingEmptySubsequences: false)
@@ -61,6 +64,8 @@ struct AuthenticationScreen: View {
                             } else {
                                 ProblemRow(message: error) { Task { await model.restore() } }
                             }
+                        } else if let error = pendingLookupError {
+                            ProblemRow(message: error)
                         }
                         if stage == .verify {
                             Text(matchingAttempt == nil
@@ -80,7 +85,8 @@ struct AuthenticationScreen: View {
                         }
                         if stage != .verify {
                             input("Электронная почта") {
-                                TextField("name@example.com", text: $email)
+                                TextField("Электронная почта", text: $email,
+                                          prompt: Text(verbatim: "name@example.com").foregroundColor(TrainingStyle.secondaryText))
                                     .accessibilityLabel("Электронная почта")
                                     .textContentType(stage == .login ? .username : .emailAddress)
                                     .keyboardType(.emailAddress)
@@ -96,7 +102,9 @@ struct AuthenticationScreen: View {
                         }
                         if stage == .login || stage == .register {
                             input("Пароль") {
-                                SecureField(stage == .register ? "От 10 символов" : "Ваш пароль", text: $password)
+                                SecureField("Пароль", text: $password,
+                                            prompt: Text(verbatim: stage == .register ? "От 10 символов" : "Ваш пароль")
+                                                .foregroundColor(TrainingStyle.secondaryText))
                                     .accessibilityLabel("Пароль")
                                     .textContentType(stage == .register ? .newPassword : .password)
                                     .focused($focus, equals: .password)
@@ -141,24 +149,41 @@ struct AuthenticationScreen: View {
             .background((stage == .login ? Color("LaunchCanvas") : TrainingStyle.canvas).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
         }
-        .task {
-            guard !loadedPending, let client = model.client else { return }
-            loadedPending = true
-            await action.run {
-                pending = try await client.pendingRegistration()
-                if let pending, stage == .login, email.isEmpty, model.authNotice == nil {
-                    email = pending.email
-                    change(to: .verify)
-                }
-            }
-        }
+        .task { await loadPendingAtEntry() }
+        .onChange(of: email) { markFormEdited() }
+        .onChange(of: password) { markFormEdited() }
+        .onChange(of: focus) { _, field in if field != nil { markFormEdited() } }
         .sheet(item: Binding(get: { model.authLink }, set: { model.authLink = $0 })) { link in
             AuthLinkSheet(link: link) { message in
+                initialLookupSuperseded = true
                 change(to: .login)
                 status = message
                 pending = try? await model.requireClient().pendingRegistration()
             }
         }
+    }
+
+    private func loadPendingAtEntry() async {
+        guard !loadedPending, let client = model.client else { return }
+        loadedPending = true
+        do {
+            let saved = try await client.pendingRegistration()
+            guard !Task.isCancelled, !initialLookupSuperseded else { return }
+            pending = saved
+            if let saved, !formWasEdited, stage == .login, email.isEmpty, password.isEmpty,
+               focus == nil, model.authLink == nil, model.authNotice == nil {
+                email = saved.email
+                change(to: .verify)
+            }
+        } catch {
+            guard !Task.isCancelled, !initialLookupSuperseded, !formWasEdited else { return }
+            pendingLookupError = readableError(error)
+        }
+    }
+
+    private func markFormEdited() {
+        formWasEdited = true
+        pendingLookupError = nil
     }
 
     private var brand: some View {
@@ -201,6 +226,8 @@ struct AuthenticationScreen: View {
 
     private func submitFromKeyboard() {
         guard valid, model.client != nil, !action.busy else { return }
+        initialLookupSuperseded = true
+        markFormEdited()
         focus = nil
         Task { await action.run(submit) }
     }
@@ -252,6 +279,7 @@ struct AuthenticationScreen: View {
     }
 
     private func change(to next: Stage) {
+        markFormEdited()
         stage = next
         focus = nil
         password = ""

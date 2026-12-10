@@ -36,6 +36,8 @@ final class RoundTimerController {
     private var owner = RoundTimerStorage.guestKey
     private var authenticated = false
     @ObservationIgnored private var quarantinedRun: RoundTimerStorage.LocalRun?
+    @ObservationIgnored private var pendingNotificationRoute: RoundTimerNotificationRoute?
+    @ObservationIgnored private var handledNotificationIDs: Set<String> = []
     @ObservationIgnored private var accountGeneration = UUID()
     @ObservationIgnored private var alertPreferenceRevision = UUID()
     @ObservationIgnored private var foregroundTask: Task<Void, Never>?
@@ -69,12 +71,17 @@ final class RoundTimerController {
     }
 
     func establishLocalOwner(_ owner: String) {
-        guard session == nil, let quarantinedRun, quarantinedRun.owner == owner else { return }
+        guard session == nil, let quarantinedRun else { return }
+        guard quarantinedRun.owner == owner else {
+            clearNotificationRouting()
+            return
+        }
         self.quarantinedRun = nil
         restore(quarantinedRun)
         checkpoint()
         synchronizeNotifications(clearDelivered: false)
         synchronizeForeground()
+        openPendingNotificationRoute()
     }
 
     func discardUnverifiedAccountRun() {
@@ -83,6 +90,7 @@ final class RoundTimerController {
             signOut()
         } else if quarantinedRun != nil {
             quarantinedRun = nil
+            clearNotificationRouting()
             storage.saveLocalRun(nil)
             synchronizeNotifications(clearDelivered: true)
         }
@@ -114,6 +122,7 @@ final class RoundTimerController {
         if !keepRun {
             clearRun()
         } else if adoptGuestRun {
+            clearNotificationRouting()
             accountGeneration = UUID()
         }
         owner = newOwner
@@ -127,6 +136,7 @@ final class RoundTimerController {
         }
         synchronizeNotifications(clearDelivered: adoptGuestRun)
         synchronizeForeground()
+        openPendingNotificationRoute()
     }
 
     func signOut() {
@@ -152,13 +162,34 @@ final class RoundTimerController {
     }
 
     func resolveNotificationRoute(_ route: RoundTimerNotificationRoute) {
-        guard route.account == owner, route.sessionID == session?.id else { return }
-        checkpoint()
+        let matchesSession = route.account == owner && route.sessionID == session?.id
+        let matchesQuarantinedRun = route.account == quarantinedRun?.owner && route.sessionID == quarantinedRun?.session.id
+        guard matchesSession || matchesQuarantinedRun else { return }
+        if let identifier = route.notificationID, !handledNotificationIDs.insert(identifier).inserted { return }
+        if matchesSession {
+            checkpoint()
+            requestOpen()
+        } else {
+            // A cold-start notification can arrive before the saved run's owner is verified.
+            pendingNotificationRoute = route
+        }
+    }
+
+    private func openPendingNotificationRoute() {
+        let pending = pendingNotificationRoute
+        pendingNotificationRoute = nil
+        guard let pending, pending.account == owner, pending.sessionID == session?.id else { return }
         requestOpen()
+    }
+
+    private func clearNotificationRouting() {
+        pendingNotificationRoute = nil
+        handledNotificationIDs.removeAll()
     }
 
     private func clearRun() {
         quarantinedRun = nil
+        clearNotificationRouting()
         accountGeneration = UUID()
         openRequestID = nil
         warnedTransitionID = nil
@@ -321,6 +352,8 @@ final class RoundTimerController {
 
     func reset() {
         guard session != nil else { return }
+        clearNotificationRouting()
+        openRequestID = nil
         feedback.stop()
         warnedTransitionID = nil
         if !canSavePresets {
@@ -338,6 +371,8 @@ final class RoundTimerController {
         var next = RoundTimerSession(plan: plan)
         guard next.start(at: now) else { return }
         quarantinedRun = nil
+        clearNotificationRouting()
+        openRequestID = nil
         warnedTransitionID = nil
         announceWorkOnResume = false
         apply(next, at: now)
