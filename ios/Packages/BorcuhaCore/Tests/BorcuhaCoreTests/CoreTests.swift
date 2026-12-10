@@ -150,9 +150,10 @@ struct ClientTests {
 
     @Test
     func missingOrRevokedCredentialsAreDefinitiveButOfflineFailureKeepsOwnership() async throws {
-        let (missing, missingTransport, _) = try makeClient()
+        let (missing, missingTransport, missingStore) = try makeClient()
         #expect(try await missing.restoreSession() == nil)
         #expect(await missingTransport.refreshCount == 0)
+        #expect(missingStore.readCount == 1)
 
         let (revoked, _, revokedStore) = try makeClient(rejectRefresh: true)
         revokedStore.save("revoked-token", accountID: "previous-owner")
@@ -160,7 +161,7 @@ struct ClientTests {
         #expect(revokedStore.read() == nil)
         #expect(revokedStore.accountID == nil)
 
-        let (offline, _, offlineStore) = try makeClient(offlineRefresh: true)
+        let (offline, offlineTransport, offlineStore) = try makeClient(offlineRefresh: true)
         offlineStore.save("offline-token", accountID: "local-owner")
         await #expect(throws: BorcuhaError.transport(.notConnectedToInternet)) {
             try await offline.restoreSession()
@@ -168,6 +169,42 @@ struct ClientTests {
         #expect(offlineStore.read() == "offline-token")
         #expect(offlineStore.accountID == "local-owner")
         #expect(await offline.currentSessionInvalidation == nil)
+        await offlineTransport.recoverConnection()
+        #expect(try await offline.restoreSession()?.id == "athlete")
+        #expect(await offlineTransport.refreshCount == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func concurrentColdRestoresReadAndRotateCredentialsOnce() async throws {
+        let (client, transport, store) = try makeClient(holdRefresh: true)
+        store.save("legacy-token")
+        let first = Task { try await client.restoreSession() }
+        await transport.waitForRefresh()
+        let second = Task { try await client.restoreSession() }
+        await transport.releaseRefresh()
+
+        let accounts = try await [first.value, second.value]
+        #expect(accounts.map { $0?.id } == ["athlete", "athlete"])
+        #expect(store.readCount == 1)
+        #expect(await transport.refreshCount == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func explicitlyLoggingInCanReplaceAnExpiringColdSession() async throws {
+        let (client, transport, store) = try makeClient(rejectRefresh: true, holdRefresh: true, holdLogin: true)
+        store.save("revoked-token", accountID: "previous-owner")
+        let restoring = Task { try await client.restoreSession() }
+        await transport.waitForRefresh()
+        let loggingIn = Task { try await client.login(email: "coach@example.com", password: "password02") }
+        await transport.waitForLogin()
+        await transport.releaseRefresh()
+        #expect(try await restoring.value == nil)
+        await transport.releaseLogin()
+
+        let account = try await loggingIn.value
+        #expect(account.email == "coach@example.com")
+        #expect(store.read() == "refresh-3")
+        #expect(await client.currentSessionInvalidation == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -187,18 +224,26 @@ struct ClientTests {
         #expect(await client.currentSessionInvalidation == nil)
     }
 
-    @Test
-    func logoutRevokesSessionAndPreventsLateRefreshFromRestoringIt() async throws {
+    @Test(arguments: [false, true])
+    func logoutRevokesSessionAndPreventsLateRefreshFromRestoringIt(coldRestore: Bool) async throws {
         let (client, transport, store) = try makeClient(holdRefresh: true)
-        _ = try await client.login(email: "athlete@example.com", password: "password01")
-        let currentAccount = Task { try await client.currentAccount() }
+        let token = coldRestore ? "saved-token" : "refresh-1"
+        if coldRestore {
+            store.save(token, accountID: "previous-owner")
+        } else {
+            _ = try await client.login(email: "athlete@example.com", password: "password01")
+        }
+        let currentAccount = Task {
+            if coldRestore { return try await client.restoreSession() }
+            return try await client.currentAccount()
+        }
         await transport.waitForRefresh()
         try await client.logout()
         #expect(store.read() == nil)
         await transport.releaseRefresh()
         await #expect(throws: BorcuhaError.sessionChanged) { try await currentAccount.value }
         #expect(store.read() == nil)
-        #expect(await transport.revokedToken == "refresh-1")
+        #expect(await transport.revokedToken == token)
     }
 
     @Test(arguments: [false, true])
@@ -263,12 +308,13 @@ struct ClientTests {
         rejectRefresh: Bool = false,
         rejectLogin: Bool = false,
         holdRefresh: Bool = false,
-        offlineRefresh: Bool = false
+        offlineRefresh: Bool = false,
+        holdLogin: Bool = false
     ) throws -> (BorcuhaClient, MockTransport, MemoryTokenStore) {
         let url = try #require(URL(string: "https://example.test/api/v1"))
         let transport = MockTransport(
             staleRequests: staleRequests, rejectRefresh: rejectRefresh, rejectLogin: rejectLogin,
-            holdRefresh: holdRefresh, offlineRefresh: offlineRefresh
+            holdRefresh: holdRefresh, offlineRefresh: offlineRefresh, holdLogin: holdLogin
         )
         let store = MemoryTokenStore()
         return (BorcuhaClient(baseURL: url, transport: transport, tokenStore: store), transport, store)
@@ -277,9 +323,14 @@ struct ClientTests {
 
 private final class MemoryTokenStore: RefreshTokenStore {
     private let storage = OSAllocatedUnfairLock<(token: String, accountID: String?)?>(initialState: nil)
+    private let reads = OSAllocatedUnfairLock(initialState: 0)
 
     var accountID: String? { storage.withLock { $0?.accountID } }
-    func read() -> String? { storage.withLock { $0?.token } }
+    var readCount: Int { reads.withLock { $0 } }
+    func read() -> String? {
+        reads.withLock { $0 += 1 }
+        return storage.withLock { $0?.token }
+    }
     func save(_ token: String) { storage.withLock { $0 = (token, nil) } }
     func save(_ token: String, accountID: String) { storage.withLock { $0 = (token, accountID) } }
     func clear() { storage.withLock { $0 = nil } }
@@ -290,11 +341,14 @@ private actor MockTransport: BorcuhaTransport {
     private let rejectRefresh: Bool
     private let rejectLogin: Bool
     private let holdRefresh: Bool
-    private let offlineRefresh: Bool
+    private let holdLogin: Bool
+    private var offlineRefresh: Bool
     private var staleCount = 0
     private var staleWaiters: [CheckedContinuation<Void, Never>] = []
     private var refreshWaiter: CheckedContinuation<Void, Never>?
     private var releaseWaiter: CheckedContinuation<Void, Never>?
+    private var loginWaiter: CheckedContinuation<Void, Never>?
+    private var releaseLoginWaiter: CheckedContinuation<Void, Never>?
     private(set) var refreshCount = 0
     private(set) var revokedToken: String?
     private(set) var paymentKeys: [String?] = []
@@ -302,12 +356,14 @@ private actor MockTransport: BorcuhaTransport {
     private(set) var verifyBodies: [[String: String]] = []
     private var registrationCount = 0
 
-    init(staleRequests: Int, rejectRefresh: Bool, rejectLogin: Bool, holdRefresh: Bool, offlineRefresh: Bool = false) {
+    init(staleRequests: Int, rejectRefresh: Bool, rejectLogin: Bool, holdRefresh: Bool,
+         offlineRefresh: Bool = false, holdLogin: Bool = false) {
         self.staleRequests = staleRequests
         self.rejectRefresh = rejectRefresh
         self.rejectLogin = rejectLogin
         self.holdRefresh = holdRefresh
         self.offlineRefresh = offlineRefresh
+        self.holdLogin = holdLogin
     }
 
     func waitForRefresh() async {
@@ -318,6 +374,18 @@ private actor MockTransport: BorcuhaTransport {
     func releaseRefresh() {
         releaseWaiter?.resume()
         releaseWaiter = nil
+    }
+
+    func recoverConnection() { offlineRefresh = false }
+
+    func waitForLogin() async {
+        guard releaseLoginWaiter == nil else { return }
+        await withCheckedContinuation { loginWaiter = $0 }
+    }
+
+    func releaseLogin() {
+        releaseLoginWaiter?.resume()
+        releaseLoginWaiter = nil
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
@@ -350,6 +418,13 @@ private actor MockTransport: BorcuhaTransport {
             {"ok":true,"email":"\(email)"}
             """)
         case "/api/v1/auth/login":
+            if holdLogin {
+                await withCheckedContinuation {
+                    releaseLoginWaiter = $0
+                    loginWaiter?.resume()
+                    loginWaiter = nil
+                }
+            }
             if rejectLogin {
                 return try response(url, code: 403, body: #"{"error":{"code":"EMAIL_UNVERIFIED","message":"Подтвердите почту."}}"#)
             }

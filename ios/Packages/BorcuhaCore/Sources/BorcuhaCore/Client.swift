@@ -142,7 +142,8 @@ public actor BorcuhaClient {
         struct Input: Encodable { let email: String; let password: String }
         let result: Session = try await send("POST", ["auth", "login"], body: Input(email: email, password: password))
         try Task.checkCancellation()
-        try checkGeneration(started)
+        // A successful explicit login can replace the prior session when its refresh expires.
+        if expiredGeneration != started || session != nil { try checkGeneration(started) }
         try tokenStore.save(result.refreshToken, accountID: result.user.id)
         generation = UUID()
         pendingRefresh = nil
@@ -154,7 +155,6 @@ public actor BorcuhaClient {
 
     public func restoreSession() async throws -> Account? {
         if let session { return session.user }
-        guard !suppressRestore, try tokenStore.read() != nil else { return nil }
         do {
             return try await refreshSession().user
         } catch BorcuhaError.unauthenticated {

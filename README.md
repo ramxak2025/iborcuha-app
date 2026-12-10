@@ -55,9 +55,9 @@ Matori — нативное приложение для iPhone с iOS 18 и но
 
 ## Развёртывание
 
-На VDS работают API, панель владельца и публичная справка Matori. Сборка 1.0 (3) доступна во внутренней группе TestFlight и выбрана для первой версии в App Store Connect. [TestFlight](docs/TESTFLIGHT.md) · [Поддержка](https://62.217.182.252/support) · [Конфиденциальность](https://62.217.182.252/privacy) · [Состояние сервиса](https://62.217.182.252/healthz)
+На VDS работают API, панель владельца и публичная справка Matori. Сборка 1.0 (5) доступна во внутренней группе TestFlight. Для первой публичной версии в App Store Connect выбрана сборка 1.0 (3). [TestFlight](docs/TESTFLIGHT.md) · [Поддержка](https://62.217.182.252/support) · [Конфиденциальность](https://62.217.182.252/privacy) · [Состояние сервиса](https://62.217.182.252/healthz)
 
-Письма отправляются через `hello@iborcuha.ru`. Для сборки TestFlight настроены профиль с Push Notifications и ключ APNs Production на VDS. Проверка доставки уведомления на iPhone ещё предстоит. [Настройка почты](docs/MAIL_SETUP.md) · [Результаты проверок](docs/VERIFICATION.md)
+Письма отправляются через `hello@iborcuha.ru`. Профиль сборки TestFlight включает Push Notifications и HealthKit. На VDS настроен ключ APNs Production. Проверка доставки уведомления на физический iPhone ещё предстоит. [Настройка почты](docs/MAIL_SETUP.md) · [Результаты проверок](docs/VERIFICATION.md)
 
 - [Развёртывание, PostgreSQL и резервные копии](deploy/README.md)
 - [Настройка и тестирование API](server/README.md)

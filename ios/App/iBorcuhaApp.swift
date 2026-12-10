@@ -36,13 +36,19 @@ struct iBorcuhaApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if model.restoring {
-                    RoundTimerRestoreView()
-                } else if model.account != nil {
+                if model.account != nil {
                     TrainingTabs()
                         .id(model.account?.id)
-                } else {
+                } else if model.sessionRestoration == .idle {
                     AuthenticationScreen()
+                } else {
+                    MatoriSessionRecoveryView(
+                        state: model.sessionRestoration,
+                        activeTimer: model.roundTimer.isActive,
+                        openTimer: { model.roundTimer.requestOpen() },
+                        retry: { Task { await model.restore() } },
+                        signIn: { model.showSignInAfterRestoreFailure() }
+                    )
                 }
             }
             .fullScreenCover(isPresented: $showsRoundTimer, onDismiss: {
@@ -71,7 +77,7 @@ struct iBorcuhaApp: App {
                 notifications.onToken = { token in await model.registerNotificationToken(token) }
                 notifications.onRegistrationFailure = { model.didFailPushRegistration() }
                 notifications.onTimerRoute = { route in model.roundTimer.resolveNotificationRoute(route) }
-                await model.restore()
+                await model.restoreOnLaunch()
             }
             .onOpenURL { url in model.open(url) }
         }
@@ -148,12 +154,22 @@ enum ServicePage: String, CaseIterable {
     }
 }
 
+enum SessionRestorationState: Equatable {
+    case idle, restoring, slow, failed(String)
+}
+
 @MainActor @Observable
 final class AppModel {
+    private static let slowRestorationDelay: Duration = .seconds(3)
+
     let client: BorcuhaClient?
     private let apiURL: URL?
     @ObservationIgnored private var sessionObserver: Task<Void, Never>?
     @ObservationIgnored private var authenticationRevision = UUID()
+    @ObservationIgnored private var launchRestorationAttempted = false
+    @ObservationIgnored private var needsLocalSessionLookup = false
+    @ObservationIgnored private var restoration: (id: UUID, task: Task<Void, Never>)?
+    @ObservationIgnored private var signingIn = false
     let roundTimer: RoundTimerController
     private(set) var activityHealth: ActivityHealthController?
     private(set) var account: Account? {
@@ -171,8 +187,12 @@ final class AppModel {
             if oldValue != role { updateActivityHealthOwner() }
         }
     }
-    var restoring = true
-    var restoreError: String?
+    private(set) var sessionRestoration: SessionRestorationState = .idle
+    var restoreError: String? {
+        if client == nil { return readableError(AppIssue.configuration) }
+        if case .failed(let message) = sessionRestoration { return message }
+        return nil
+    }
     var authLink: AuthLink?
     var authNotice: String?
     var pendingInvitation: String?
@@ -183,9 +203,19 @@ final class AppModel {
             apiURL = url
             let credentials = KeychainRefreshTokenStore(account: url.absoluteString)
             client = BorcuhaClient(baseURL: url, tokenStore: credentials)
-            let owner = (try? credentials.localAccountID())
-                .map { RoundTimerStorage.accountKey(origin: url, accountID: $0) }
+            let saved = Result { try credentials.localSession() }
+            let ownerID = (try? saved.get())?.accountID
+            let owner = ownerID.map { RoundTimerStorage.accountKey(origin: url, accountID: $0) }
             roundTimer = RoundTimerController(offlineOwner: owner)
+            switch saved {
+            case .success(nil):
+                roundTimer.discardUnverifiedAccountRun()
+            case .success(.some):
+                sessionRestoration = .restoring
+            case .failure(let error):
+                needsLocalSessionLookup = true
+                sessionRestoration = .failed(readableError(error))
+            }
         } else {
             apiURL = nil
             client = nil
@@ -200,7 +230,10 @@ final class AppModel {
         }
     }
 
-    deinit { sessionObserver?.cancel() }
+    deinit {
+        sessionObserver?.cancel()
+        restoration?.task.cancel()
+    }
 
     func requireClient() throws -> BorcuhaClient {
         guard let client else { throw AppIssue.configuration }
@@ -212,32 +245,96 @@ final class AppModel {
         return URL(string: page.rawValue, relativeTo: apiURL)?.absoluteURL
     }
 
+    func restoreOnLaunch() async {
+        guard !launchRestorationAttempted else { return }
+        launchRestorationAttempted = true
+        if sessionRestoration == .restoring { await restore() }
+    }
+
     func restore() async {
-        restoring = true
-        restoreError = nil
-        defer { restoring = false }
+        guard account == nil, !signingIn, sessionRestoration != .idle, let client else { return }
+        if let restoration {
+            await restoration.task.value
+            return
+        }
+
+        let id = UUID()
+        let revision = authenticationRevision
+        sessionRestoration = .restoring
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await performRestoration(client: client, id: id, revision: revision)
+        }
+        restoration = (id, task)
+        await task.value
+    }
+
+    private func performRestoration(client: BorcuhaClient, id: UUID, revision: UUID) async {
+        defer { if restoration?.id == id { restoration = nil } }
+        let slowNotice = Task { [weak self] in
+            do { try await Task.sleep(for: Self.slowRestorationDelay) } catch { return }
+            guard let self, isCurrentRestoration(id: id, revision: revision) else { return }
+            sessionRestoration = .slow
+        }
+        defer { slowNotice.cancel() }
+
         do {
-            if let apiURL,
-               let localID = try? KeychainRefreshTokenStore(account: apiURL.absoluteString).localAccountID() {
-                roundTimer.establishLocalOwner(RoundTimerStorage.accountKey(origin: apiURL, accountID: localID))
+            if needsLocalSessionLookup, let apiURL {
+                let credentials = KeychainRefreshTokenStore(account: apiURL.absoluteString)
+                let saved = try await Task.detached { try credentials.localSession() }.value
+                guard isCurrentRestoration(id: id, revision: revision) else { return }
+                needsLocalSessionLookup = false
+                if let ownerID = saved?.accountID {
+                    roundTimer.establishLocalOwner(RoundTimerStorage.accountKey(origin: apiURL, accountID: ownerID))
+                }
             }
-            if let restored = try await requireClient().restoreSession() {
+
+            let restored = try await client.restoreSession()
+            guard isCurrentRestoration(id: id, revision: revision) else { return }
+            if let restored {
+                restoration = nil
                 didAuthenticate(restored)
-            } else if account == nil {
+            } else {
                 roundTimer.discardUnverifiedAccountRun()
+                sessionRestoration = .idle
             }
         } catch {
-            restoreError = readableError(error)
+            guard isCurrentRestoration(id: id, revision: revision) else { return }
+            sessionRestoration = authLink == nil ? .failed(readableError(error)) : .idle
         }
     }
 
-    func didAuthenticate(_ account: Account) {
+    private func isCurrentRestoration(id: UUID, revision: UUID) -> Bool {
+        !Task.isCancelled && restoration?.id == id && authenticationRevision == revision && account == nil
+    }
+
+    func showSignInAfterRestoreFailure() {
+        guard case .failed = sessionRestoration else { return }
+        sessionRestoration = .idle
+    }
+
+    func login(email: String, password: String) async throws {
+        guard !signingIn else { throw BorcuhaError.sessionChanged }
+        let client = try requireClient()
+        let revision = authenticationRevision
+        signingIn = true
+        defer { signingIn = false }
+        // Let the client finish an outstanding token rotation without applying its result to this view.
+        restoration?.task.cancel()
+        restoration = nil
+        if sessionRestoration == .restoring || sessionRestoration == .slow { sessionRestoration = .idle }
+        let authenticated = try await client.login(email: email, password: password)
+        guard authenticationRevision == revision else { throw BorcuhaError.sessionChanged }
+        didAuthenticate(authenticated)
+    }
+
+    private func didAuthenticate(_ account: Account) {
         authenticationRevision = UUID()
+        sessionRestoration = .idle
         self.account = account
         let saved = UserDefaults.standard.string(forKey: roleKey(account.id)).flatMap(Role.init(rawValue:))
         role = account.isCoach ? (saved ?? account.preferredRole) : .athlete
         if pendingInvitation != nil { selectRole(.athlete) }
-        restoreError = nil
         Task {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             if self.account?.id == account.id && settings.authorizationStatus == .authorized {
@@ -279,8 +376,12 @@ final class AppModel {
 
     private func clearLocalAccount(deletingLocalData: Bool) {
         authenticationRevision = UUID()
+        restoration?.task.cancel()
+        restoration = nil
+        sessionRestoration = .idle
         let deletedOwnerID = deletingLocalData ? account?.id : nil
         if deletingLocalData { roundTimer.deleteAuthenticatedConfiguration() }
+        if account == nil { roundTimer.discardUnverifiedAccountRun() }
         account = nil
         if let deletedOwnerID { ActivityHealthController.forget(ownerID: deletedOwnerID) }
         role = .athlete
@@ -339,6 +440,7 @@ final class AppModel {
         guard (customScheme || ownOrigin), url.user == nil, url.password == nil else { return }
         if let link = AuthLink(url: url) {
             authLink = link
+            showSignInAfterRestoreFailure()
         } else if url.host == "join",
                   let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                     .queryItems?.first(where: { $0.name == "code" })?.value?.optionalValue {
