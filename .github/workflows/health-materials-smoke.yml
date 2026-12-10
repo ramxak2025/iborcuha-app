@@ -48,6 +48,10 @@ jobs:
           xcrun simctl bootstatus "$SMOKE_SIMULATOR" -b
           xcrun simctl status_bar "$SMOKE_SIMULATOR" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
           xcrun simctl install "$SMOKE_SIMULATOR" "$products/MatoriHealthFixture.app"
+          python3 ios/QA/fixture-api.py > "$RUNNER_TEMP/smoke-evidence/fixture-api.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid"' EXIT
+          curl --retry 5 --retry-connrefused --silent --show-error --fail http://127.0.0.1:3100/healthz
           xcodebuild -project ios/iBorcuha.xcodeproj -scheme HealthMaterialsSmoke \
             -destination "id=$SMOKE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/smoke-build" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/smoke-evidence/Smoke.xcresult" \
