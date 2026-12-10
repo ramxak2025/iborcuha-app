@@ -64,5 +64,7 @@ jobs:
           codesign --verify --strict "$app"
           xcent="$build_path/Build/Intermediates.noindex/iBorcuha.build/Debug-iphonesimulator/iBorcuha.build/iBorcuha.app-Simulated.xcent"
           test "$(plutil -extract application-identifier raw -o - "$xcent")" = CI00000000.ru.iborcuha.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.healthkit' "$xcent")" = true
+          test -n "$(plutil -extract NSHealthShareUsageDescription raw -o - "$app/Info.plist")"
           otool -l "$app/iBorcuha" | grep -w __entitlements
           plutil -lint "$app/PrivacyInfo.xcprivacy"

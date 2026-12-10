@@ -33,6 +33,9 @@ private struct ErrorEnvelope: Decodable {
 }
 
 public actor BorcuhaClient {
+    /// Signals that the server definitively rejected a session. Consume from the account owner.
+    public nonisolated let sessionInvalidations: AsyncStream<UUID>
+
     private let baseURL: URL
     private let transport: any BorcuhaTransport
     private let tokenStore: any RefreshTokenStore
@@ -40,6 +43,7 @@ public actor BorcuhaClient {
     private var session: Session?
     private var generation = UUID()
     private var expiredGeneration: UUID?
+    private let sessionInvalidationContinuation: AsyncStream<UUID>.Continuation
     private var suppressRestore = false
     private var pendingRefresh: (id: UUID, task: Task<Session, Error>)?
 
@@ -49,6 +53,7 @@ public actor BorcuhaClient {
         tokenStore: (any RefreshTokenStore)? = nil,
         registrationStore: (any RefreshTokenStore)? = nil
     ) {
+        (sessionInvalidations, sessionInvalidationContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.baseURL = baseURL
         self.transport = transport
         self.tokenStore = tokenStore ?? KeychainRefreshTokenStore(account: baseURL.absoluteString)
@@ -56,6 +61,10 @@ public actor BorcuhaClient {
             service: "ru.iborcuha.app.registration", account: Self.originIdentifier(for: baseURL)
         )
     }
+
+    deinit { sessionInvalidationContinuation.finish() }
+
+    public var currentSessionInvalidation: UUID? { session == nil ? expiredGeneration : nil }
 
     private static func originIdentifier(for url: URL) -> String {
         guard var origin = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
@@ -224,6 +233,7 @@ public actor BorcuhaClient {
         pendingRefresh = nil
         suppressRestore = true
         session = nil
+        if let expiredGeneration { sessionInvalidationContinuation.yield(expiredGeneration) }
         try tokenStore.clear()
     }
 

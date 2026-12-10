@@ -6,13 +6,17 @@
 - `server/`: TypeScript, Fastify, PostgreSQL, explicit SQL migrations. Routes grouped by feature, validated input, typed errors. No global fetch-all database endpoint.
 - `server/admin/`: small server-hosted super-admin web app; no ordinary role web client. Shared API authorization enforces super-admin access.
 - `deploy/`: repeatable Linux deployment, systemd, nginx/TLS, backups and operating instructions. No secrets committed.
-- User data is authoritative on server. Read caches are per-account and cleared on logout. Writes are acknowledged only after the server commits; no fake offline success.
+- The server owns account, club and coaching records. Read caches are per-account and cleared on logout. Writes are acknowledged after the server commits. Round timers run locally, and Apple Health owns the underlying activity measurements.
 
 ## Native implementation
 
 Swift 6 strict concurrency, Observation for main-actor screen/session state, Foundation URLSession in an actor, cancellation-aware async calls, Keychain refresh token storage. A single refresh task handles concurrent 401 responses. Network JSON dates remain ISO strings in DTOs and are formatted by UI helpers, avoiding mixed DATE/TIMESTAMPTZ decoder ambiguity. Money is integer minor currency units. Dependency injection through initializers. No force-unwrapped network fields and no production demo fallback.
 
 Root app entry uses `AppModel` (UI owned) + `BorcuhaClient` (Core owned). Core public API contract must be published before UI coding depends on it. Core target builds and tests independently on macOS, with iOS minimum 18.
+
+The athlete’s activity controller reads `stepCount` and `distanceWalkingRunning` through HealthKit after an explicit opt-in. The per-account preference uses a device-only Keychain item. Daily totals live in memory while the activity is visible. Calendar-day boundaries use the current time zone, and either metric can be missing independently. Changing roles or accounts drops the previous controller. [Apple HealthKit authorization](https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data)
+
+The technique catalog indexes the material records returned for the signed-in role. Its category paths are readable strings in the existing `category` field. Known older labels map to the corresponding branch, and custom labels remain available. The API continues to enforce group membership and coaching relationships before the client receives any records.
 
 ## Wire conventions
 

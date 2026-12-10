@@ -14,7 +14,7 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "4"
+    CURRENT_PROJECT_VERSION: "5"
 targets:
   iBorcuha:
     type: application
@@ -33,6 +33,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": Configuration/Push.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": Configuration/HealthKit.entitlements
         INFOPLIST_FILE: Configuration/Info.plist
         INFOPLIST_PREPROCESS: YES
         DEVELOPMENT_LANGUAGE: ru

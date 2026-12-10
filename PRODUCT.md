@@ -28,11 +28,11 @@ Athletes and martial-arts coaches. One account may be both. Athletes are indepen
 - Material library: YouTube/VK links, categories, group access. No video/file uploads.
 - Server-side authorization scopes every record. An athlete's personal account is never a child record deleted with a coach.
 
-## Athlete feature sequence
+## Athlete tools
 
 1. **Round timer.** Give athletes a local interval timer they can use at the mat. A program defines preparation, work, rest and the number of rounds. Users can save programs and return to an active timer after locking the phone.
-2. **Apple Health.** The next planned stage is an optional view of steps and distance. Data types, date ranges and access permissions will be defined for that integration.
-3. **Training materials.** The following stage develops navigation in the existing library by technique, including arm submissions, leg submissions and guard passes. Materials retain the group access set by the coach.
+2. **Apple Health.** An athlete can connect step count and walking/running distance from Progress. Each metric has its own iOS read permission. The seven-day view uses local calendar dates and distinguishes missing measurements from zero. The choice to display activity belongs to the current account on that iPhone. Measurements stay on the device.
+3. **Training materials.** Athletes browse the videos shared with them by technique or search by title, coach and category. Coaches select a category or enter their own when publishing a link. Older categories and each material’s group access carry forward.
 
 ## Brand Commitments
 

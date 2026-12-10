@@ -50,6 +50,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Камера нужна для сканирования QR-кода тренировки.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Matori читает шаги и дистанцию ходьбы и бега, чтобы показать вашу активность за последние 7 дней на этом устройстве.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

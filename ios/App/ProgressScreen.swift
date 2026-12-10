@@ -18,6 +18,10 @@ struct ProgressScreen: View {
 
     var body: some View {
         SportPage {
+            if let health = model.activityHealth {
+                ActivityHealthEntryView(health: health)
+                    .id(ObjectIdentifier(health))
+            }
             HStack(spacing: 8) {
                 kindSelector.frame(maxWidth: .infinity, alignment: .leading)
                 if !visible.isEmpty || !entries.loaded {

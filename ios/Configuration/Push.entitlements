@@ -4,5 +4,7 @@
 <dict>
     <key>aps-environment</key>
     <string>$(BORCUHA_APS_ENTITLEMENT)</string>
+    <key>com.apple.developer.healthkit</key>
+    <true/>
 </dict>
 </plist>

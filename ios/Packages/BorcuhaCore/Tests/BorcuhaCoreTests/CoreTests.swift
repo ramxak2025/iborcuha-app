@@ -167,17 +167,24 @@ struct ClientTests {
         }
         #expect(offlineStore.read() == "offline-token")
         #expect(offlineStore.accountID == "local-owner")
+        #expect(await offline.currentSessionInvalidation == nil)
     }
 
-    @Test
-    func failedRefreshClearsLocalCredentials() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func failedRefreshClearsLocalCredentialsAndSignalsCurrentSessionInvalidation() async throws {
         let (client, transport, store) = try makeClient(rejectRefresh: true)
+        var invalidations = client.sessionInvalidations.makeAsyncIterator()
         _ = try await client.login(email: "athlete@example.com", password: "password01")
         await #expect(throws: BorcuhaError.unauthenticated) { try await client.currentAccount() }
         #expect(store.read() == nil)
         let restored = try await client.restoreSession()
         #expect(restored == nil)
         #expect(await transport.refreshCount == 1)
+
+        let invalidation = try #require(await invalidations.next())
+        #expect(await client.currentSessionInvalidation == invalidation)
+        _ = try await client.login(email: "athlete@example.com", password: "password01")
+        #expect(await client.currentSessionInvalidation == nil)
     }
 
     @Test
@@ -194,9 +201,9 @@ struct ClientTests {
         #expect(await transport.revokedToken == "refresh-1")
     }
 
-    @Test
-    func aNewLoginCannotBeOverwrittenByAnEarlierRefresh() async throws {
-        let (client, transport, store) = try makeClient(holdRefresh: true)
+    @Test(arguments: [false, true])
+    func aNewLoginCannotBeOverwrittenByAnEarlierRefresh(rejectRefresh: Bool) async throws {
+        let (client, transport, store) = try makeClient(rejectRefresh: rejectRefresh, holdRefresh: true)
         _ = try await client.login(email: "athlete@example.com", password: "password01")
         let pendingAccount = Task { try await client.currentAccount() }
         await transport.waitForRefresh()
@@ -207,6 +214,7 @@ struct ClientTests {
         #expect(restored?.email == newAccount.email)
         #expect(newAccount.email == "coach@example.com")
         #expect(store.read() == "refresh-3")
+        #expect(await client.currentSessionInvalidation == nil)
     }
 
     @Test

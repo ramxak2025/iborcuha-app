@@ -33,8 +33,7 @@ struct ProfileScreen: View {
                             roleRow("Тренер", symbol: "person.2", role: .coach)
                         } else {
                             MutationButton(title: "Включить режим тренера", state: action) {
-                                let account = try await model.requireClient().updateAccount(AccountUpdate(isCoach: true))
-                                model.account = account
+                                try await model.updateAccount(AccountUpdate(isCoach: true))
                                 model.selectRole(.coach)
                                 dismiss()
                             }
@@ -130,7 +129,7 @@ private struct AccountEditSheet: View {
             }
             if let error = action.error { ProblemRow(message: error) }
             MutationButton(title: "Сохранить", state: action, disabled: name.trimmed.isEmpty) {
-                model.account = try await model.requireClient().updateAccount(AccountUpdate(name: name.trimmed, phone: phone.trimmed))
+                try await model.updateAccount(AccountUpdate(name: name.trimmed, phone: phone.trimmed))
                 dismiss()
             }
         }
@@ -160,7 +159,7 @@ private struct AccountDeleteSheet: View {
                 Task {
                     await action.run {
                         try await model.requireClient().deleteAccount(password: password)
-                        await model.signOut(deletingLocalTimerData: true)
+                        await model.signOut(deletingLocalData: true)
                         dismiss()
                     }
                 }

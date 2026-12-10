@@ -5,4 +5,5 @@ targets:
     settings:
       base:
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": ""
+        "OTHER_SWIFT_FLAGS[sdk=iphoneos*]": "$(inherited) -D BORCUHA_HEALTHKIT_UNAVAILABLE"
         BORCUHA_APS_ENTITLEMENT: ""

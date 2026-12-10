@@ -2,7 +2,7 @@
 
 Для Matori используйте [существующую запись в App Store Connect](https://appstoreconnect.apple.com/apps/6843556311/testflight), созданную под именем iBorcuha. Bundle ID приложения `ru.iborcuha.app`, команда Apple Developer `98SHYK65HQ`.
 
-У профиля App Store Connect для этого App ID должны быть включены Push Notifications и entitlement `aps-environment = production`. Номер сборки должен быть новым для версии приложения.
+Для сборок с Apple Health используйте профиль App Store Connect `iBorcuha App Store HealthKit`. В нём подтверждены базовый entitlement HealthKit, `aps-environment = production` и прежние идентификаторы приложения, команды и групп Keychain. Профиль подписан тем же сертификатом Apple Distribution. После включения HealthKit Apple пометила прежний профиль `iBorcuha App Store` как `INVALID`. Номер сборки должен быть новым для версии приложения.
 
 ## Архив и распространение
 
@@ -15,7 +15,7 @@ xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
   -archivePath "$PWD/ios/DerivedData/iBorcuha-Distribution.xcarchive" \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="Apple Distribution" \
-  PROVISIONING_PROFILE_SPECIFIER="iBorcuha App Store" \
+  PROVISIONING_PROFILE_SPECIFIER="iBorcuha App Store HealthKit" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
 ```
 

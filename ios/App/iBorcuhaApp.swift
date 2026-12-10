@@ -152,17 +152,25 @@ enum ServicePage: String, CaseIterable {
 final class AppModel {
     let client: BorcuhaClient?
     private let apiURL: URL?
+    @ObservationIgnored private var sessionObserver: Task<Void, Never>?
+    @ObservationIgnored private var authenticationRevision = UUID()
     let roundTimer: RoundTimerController
-    var account: Account? {
+    private(set) var activityHealth: ActivityHealthController?
+    private(set) var account: Account? {
         didSet {
             if let account, let apiURL {
                 roundTimer.authenticate(origin: apiURL, id: account.id)
             } else if oldValue != nil {
                 roundTimer.signOut()
             }
+            if oldValue?.id != account?.id { updateActivityHealthOwner() }
         }
     }
-    var role: Role = .athlete
+    var role: Role = .athlete {
+        didSet {
+            if oldValue != role { updateActivityHealthOwner() }
+        }
+    }
     var restoring = true
     var restoreError: String?
     var authLink: AuthLink?
@@ -183,7 +191,16 @@ final class AppModel {
             client = nil
             roundTimer = RoundTimerController()
         }
+        if let client {
+            sessionObserver = Task { [weak self, invalidations = client.sessionInvalidations] in
+                for await invalidation in invalidations {
+                    await self?.sessionInvalidated(invalidation)
+                }
+            }
+        }
     }
+
+    deinit { sessionObserver?.cancel() }
 
     func requireClient() throws -> BorcuhaClient {
         guard let client else { throw AppIssue.configuration }
@@ -215,6 +232,7 @@ final class AppModel {
     }
 
     func didAuthenticate(_ account: Account) {
+        authenticationRevision = UUID()
         self.account = account
         let saved = UserDefaults.standard.string(forKey: roleKey(account.id)).flatMap(Role.init(rawValue:))
         role = account.isCoach ? (saved ?? account.preferredRole) : .athlete
@@ -234,17 +252,49 @@ final class AppModel {
         UserDefaults.standard.set(selected == .coach ? "coach" : "athlete", forKey: roleKey(account.id))
     }
 
-    func signOut(deletingLocalTimerData: Bool = false) async {
-        if deletingLocalTimerData { roundTimer.deleteAuthenticatedConfiguration() }
+    func updateAccount(_ input: AccountUpdate) async throws {
+        guard let ownerID = account?.id else { throw BorcuhaError.unauthenticated }
+        let revision = authenticationRevision
+        let updated = try await requireClient().updateAccount(input)
+        guard revision == authenticationRevision, account?.id == ownerID, updated.id == ownerID else {
+            throw BorcuhaError.sessionChanged
+        }
+        account = updated
+    }
+
+    func signOut(deletingLocalData: Bool = false) async {
+        clearLocalAccount(deletingLocalData: deletingLocalData)
+        if let client {
+            try? await client.logout()
+        }
+    }
+
+    private func sessionInvalidated(_ invalidation: UUID) async {
+        guard let ownerID = account?.id, let client else { return }
+        let revision = authenticationRevision
+        guard await client.currentSessionInvalidation == invalidation,
+              revision == authenticationRevision, account?.id == ownerID else { return }
+        clearLocalAccount(deletingLocalData: false)
+    }
+
+    private func clearLocalAccount(deletingLocalData: Bool) {
+        authenticationRevision = UUID()
+        let deletedOwnerID = deletingLocalData ? account?.id : nil
+        if deletingLocalData { roundTimer.deleteAuthenticatedConfiguration() }
         account = nil
+        if let deletedOwnerID { ActivityHealthController.forget(ownerID: deletedOwnerID) }
         role = .athlete
         pendingInvitation = nil
         notificationError = nil
         UIApplication.shared.unregisterForRemoteNotifications()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        if let client {
-            try? await client.logout()
-        }
+    }
+
+    private func updateActivityHealthOwner() {
+        let ownerID = role == .athlete ? account?.id : nil
+        guard activityHealth?.ownerID != ownerID else { return }
+        activityHealth?.deactivateOwner()
+        activityHealth = ownerID.map(ActivityHealthController.init(ownerID:))
     }
 
     func registerNotificationToken(_ token: String) async {

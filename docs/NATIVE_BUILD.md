@@ -10,7 +10,7 @@ Debug подключается к локальному API на порту 3100.
 
 ## Подпись симулятора
 
-Для работы с Keychain у приложения должен быть `application-identifier`. Команда ниже собирает симуляторный пакет с локальной ad-hoc подписью. Префикс `CI00000000` используется только для этой сборки и не требует учётной записи Apple.
+Для работы с Keychain у приложения должен быть `application-identifier`. Команда ниже собирает симуляторный пакет с локальной ad-hoc подписью. Префикс `CI00000000` используется только для этой сборки и не требует учётной записи Apple. Оба описания проекта подключают для симулятора `Configuration/HealthKit.entitlements`, поэтому для чтения Apple Health на симуляторе достаточно этой подписи.
 
 ~~~sh
 xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
@@ -23,7 +23,7 @@ xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
 
 ## Архив для разработки на устройстве
 
-Для автоматического провижининга войдите в Xcode под аккаунтом команды, которой принадлежит явный App ID `ru.iborcuha.app`. Включите Push Notifications для App ID. Проект подключает `Configuration/Push.entitlements` для сборок под физическое устройство. Задайте `APPLE_TEAM_ID` для команды ниже. Если `DEVELOPMENT_TEAM` уже указан в игнорируемом `Local.xcconfig`, опустите одноимённый аргумент.
+Для автоматического провижининга войдите в Xcode под аккаунтом команды, которой принадлежит явный App ID `ru.iborcuha.app`. Включите для этого App ID Push Notifications и HealthKit, затем обновите профиль разработки. Проект подключает `Configuration/Push.entitlements` для физического устройства. Файл содержит `aps-environment` и базовое разрешение `com.apple.developer.healthkit = true`. Задайте `APPLE_TEAM_ID` для команды ниже. Если `DEVELOPMENT_TEAM` уже указан в игнорируемом `Local.xcconfig`, опустите одноимённый аргумент. [Возможности App ID](https://developer.apple.com/help/account/identifiers/enable-app-capabilities/)
 
 ~~~sh
 xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
@@ -33,9 +33,9 @@ xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
   -allowProvisioningUpdates archive
 ~~~
 
-Debug и Release используют entitlement `development` и передают серверу окружение `sandbox`. Для распространения используйте конфигурацию `Distribution` с профилем, содержащим `aps-environment = production`. После экспорта проверьте, что `aps-environment` в подписи совпадает с `BorcuhaAPNSEnvironment` в `Info.plist`. Оба значения берутся из `BORCUHA_APS_ENTITLEMENT` при сборке. Повторная подпись при экспорте меняет entitlements подписи. Используйте архив соответствующей конфигурации, чтобы сохранить согласованность. [Apple APS Environment Entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/aps-environment)
+Debug и Release используют entitlement `development` и передают серверу окружение `sandbox`. Для распространения используйте конфигурацию `Distribution` и профиль `iBorcuha App Store HealthKit` с `aps-environment = production` и `com.apple.developer.healthkit = true`. После экспорта проверьте наличие HealthKit в подписи и совпадение `aps-environment` с `BorcuhaAPNSEnvironment` в `Info.plist`. Оба значения окружения берутся из `BORCUHA_APS_ENTITLEMENT` при сборке. Повторная подпись при экспорте меняет entitlements подписи. Используйте архив соответствующей конфигурации, чтобы сохранить согласованность. [Настройка TestFlight](TESTFLIGHT.md) · [Apple APS Environment Entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/aps-environment)
 
-Для разработки с wildcard-профилем сгенерируйте проект командой `xcodegen generate --spec ios/project-no-push.yml`, затем выполните команду архива Release выше. Если профиль уже доступен локально, опустите `-allowProvisioningUpdates`. В такой сборке приложение отображает статус о том, что push не подключены. Чтобы вернуться к сборке с push, сгенерируйте проект из `ios/project.yml`. Установка на физическое устройство или распространение требуют подходящего профиля и отдельного процесса экспорта.
+Для разработки с wildcard-профилем сгенерируйте проект командой `xcodegen generate --spec ios/project-no-push.yml`, затем выполните команду архива Release выше. Если профиль уже доступен локально, опустите `-allowProvisioningUpdates`. На физическом iPhone эта сборка показывает, что push и чтение Apple Health недоступны. Чтобы снова собрать для устройства с этими возможностями, сгенерируйте проект из `ios/project.yml` и используйте профиль для явного App ID. Установка на физическое устройство или распространение требуют подходящего профиля и отдельного процесса экспорта.
 
 ## Внутренний TestFlight
 
