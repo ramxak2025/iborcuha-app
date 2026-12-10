@@ -26,6 +26,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/smoke-evidence"
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate --spec ios/project-health-materials-smoke.yml
+      - uses: actions/cache/restore@v4
+        id: smoke-cache
+        with:
+          path: ${{ runner.temp }}/smoke-build
+          key: matori-smoke-86953c4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/QA/**/*.swift', 'ios/project-health-materials-smoke.yml') }}
+          restore-keys: matori-smoke-86953c4-${{ runner.os }}-${{ runner.arch }}-
       - name: Build and verify simulator app
         timeout-minutes: 10
         run: |
@@ -38,6 +44,11 @@ jobs:
           codesign --verify --strict "$products/iBorcuha.app"
           codesign --verify --strict "$products/MatoriHealthFixture.app"
           test "$(plutil -extract CFBundleVersion raw -o - "$products/iBorcuha.app/Info.plist")" = 5
+      - uses: actions/cache/save@v4
+        if: steps.smoke-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/smoke-build
+          key: ${{ steps.smoke-cache.outputs.cache-primary-key }}
       - name: Create a clean iPhone simulator
         timeout-minutes: 5
         run: |
@@ -49,7 +60,7 @@ jobs:
           set -o pipefail
           products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
           xcrun simctl bootstatus "$SMOKE_SIMULATOR" -b
-          xcrun simctl status_bar "$SMOKE_SIMULATOR" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$SMOKE_SIMULATOR" override --time '9:41' --batteryLevel 100 || true
           xcrun simctl install "$SMOKE_SIMULATOR" "$products/MatoriHealthFixture.app"
           python3 ios/QA/fixture-api.py > "$RUNNER_TEMP/smoke-evidence/fixture-api.log" 2>&1 &
           fixture_pid=$!
