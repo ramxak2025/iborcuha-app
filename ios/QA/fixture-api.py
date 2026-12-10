@@ -1,4 +1,6 @@
 import json
+import socket
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -11,7 +13,12 @@ GROUPS = [
     dict(id="qa-private", coachId="qa-coach", name="Другая группа QA", sport="BJJ",
          location="Зал QA", scheduleText="", memberCount=1),
 ]
-ROLES_BY_EMAIL = {f"{role}@matori-smoke.example": role for role in ("athlete", "coach")}
+ROLES_BY_EMAIL = {f"{role}@example.test": role for role in ("athlete", "coach")}
+QA_PASSWORD = "Matori6420A"
+COLD_EMAIL = "cold-athlete@example.test"
+COLD_NAME = "Спортсмен холодный вход QA"
+COLD_DELAY_SECONDS = 7
+COLD_OUTAGE_SECONDS = 12
 ATHLETE_GROUPS = {GROUPS[0]["id"]}
 DEMO_URL = "https://vkvideo.ru/video-100_200"
 
@@ -29,14 +36,33 @@ MATERIALS = [
 
 
 def session(role):
-    email = f"{role}@matori-smoke.example"
+    email = f"{role}@example.test"
     user = dict(id=f"qa-{role}", email=email, name=COACH if role == "coach" else "Спортсмен QA",
                 isCoach=role == "coach", isSuperadmin=False, preferredRole=role,
                 verifiedAt=CREATED, createdAt=CREATED)
     return dict(user=user, accessToken=f"qa-access-{role}", refreshToken=f"qa-refresh-{role}")
 
 
+def cold_session(stage):
+    result = session("athlete")
+    result["user"].update(id="qa-athlete-cold", email=COLD_EMAIL, name=COLD_NAME)
+    result["refreshToken"] = f"qa-refresh-cold-{stage}"
+    return result
+
+
 class Fixture(BaseHTTPRequestHandler):
+    cold_outage_until = None
+
+    def abort_refresh(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", "64")
+        self.end_headers()
+        self.wfile.write(b"{")
+        self.wfile.flush()
+        self.close_connection = True
+        self.connection.shutdown(socket.SHUT_RDWR)
+
     def respond(self, status, payload):
         encoded = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(status)
@@ -83,13 +109,38 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         if self.path == "/api/v1/auth/login":
-            email = body.get("email", "")
-            password = body.get("password", "")
-            role = ROLES_BY_EMAIL.get(email.strip().casefold())
-            if role and isinstance(password, str) and password:
+            email = body.get("email")
+            password = body.get("password")
+            role = ROLES_BY_EMAIL.get(email)
+            cold = email == COLD_EMAIL
+            email_matches = role is not None or cold
+            password_matches = password == QA_PASSWORD
+            password_length = len(password) if isinstance(password, str) else 0
+            print(f"Login email_matches={email_matches} password_matches={password_matches} "
+                  f"password_length={password_length}", flush=True)
+            if email_matches and password_matches:
+                if cold:
+                    type(self).cold_outage_until = None
+                    return self.respond(200, cold_session(stage="slow"))
                 return self.respond(200, session(role))
-            return self.respond(401, {"error": {"code": "unauthorized"}})
+            return self.respond(401, {"error": {"code": "INVALID_CREDENTIALS"}})
         if self.path == "/api/v1/auth/refresh":
+            token = body.get("refreshToken")
+            if token == "qa-refresh-cold-slow":
+                print(f"Delaying cold-start refresh by {COLD_DELAY_SECONDS} seconds", flush=True)
+                time.sleep(COLD_DELAY_SECONDS)
+                return self.respond(200, cold_session(stage="outage"))
+            if token == "qa-refresh-cold-outage":
+                now = time.monotonic()
+                if self.cold_outage_until is None:
+                    type(self).cold_outage_until = now + COLD_OUTAGE_SECONDS
+                if now < self.cold_outage_until:
+                    print("Interrupting the synthetic athlete's refresh connection", flush=True)
+                    return self.abort_refresh()
+                print("Recovered the original synthetic athlete after transport failure", flush=True)
+                return self.respond(200, cold_session(stage="ready"))
+            if token == "qa-refresh-cold-ready":
+                return self.respond(200, cold_session(stage="ready"))
             for role in ROLES_BY_EMAIL.values():
                 if body.get("refreshToken") == f"qa-refresh-{role}":
                     return self.respond(200, session(role))

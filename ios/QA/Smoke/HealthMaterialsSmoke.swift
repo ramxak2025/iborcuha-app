@@ -10,18 +10,7 @@ final class HealthMaterialsSmoke: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let screenshot = XCUIScreen.main.screenshot()
-        let folder = URL.applicationSupportDirectory.appending(path: "matori-ci-captures")
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try screenshot.pngRepresentation.write(to: folder.appending(path: name + ".png"), options: .atomic)
-        } catch {
-            print("Could not save an independent screenshot copy: \(error)")
-        }
-        let attachment = XCTAttachment(screenshot: screenshot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        captureSmokeScreen(name, on: self)
     }
 
     private func attachText(_ value: String, named name: String) {
@@ -54,12 +43,12 @@ final class HealthMaterialsSmoke: XCTestCase {
         let email = app.textFields["Электронная почта"]
         if email.waitForExistence(timeout: 7) {
             tap(email)
-            let address = "\(role)@matori-smoke.example"
+            let address = "\(role)@example.test"
             email.typeText(address)
             XCTAssertEqual(email.value as? String, address, "The synthetic email was changed by keyboard input")
             let password = app.secureTextFields["Пароль"]
             tap(password)
-            password.typeText("fixturepass")
+            password.typeText("Matori6420A")
             tap(app.buttons["Войти"])
         }
         let name = role == "coach" ? "Тренер QA" : "Спортсмен QA"

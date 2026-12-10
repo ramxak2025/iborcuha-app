@@ -1,4 +1,4 @@
-name: Matori Health and Materials Smoke
+name: Matori Cold Session Smoke
 on:
   push:
     branches: [codex/health-materials-smoke]
@@ -10,7 +10,13 @@ permissions:
 jobs:
   smoke:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        appearance: [light, dark]
+    env:
+      SMOKE_APPEARANCE: ${{ matrix.appearance }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -18,7 +24,7 @@ jobs:
           fetch-depth: 0
       - name: Confirm production inputs
         run: |
-          git diff --exit-code 86953c4256e952a93e0355ab5a81549aff6d3462 -- ios/App ios/Packages ios/Configuration ios/project.yml
+          git diff --exit-code a9db11cff143881773ffaf5c9f4e79be3f6d339b -- ios/App ios/Packages ios/Configuration ios/project.yml
           xcodebuild -version
           xcodebuild -showsdks
       - name: Generate the test project
@@ -31,8 +37,10 @@ jobs:
         id: smoke-cache
         with:
           path: ${{ runner.temp }}/smoke-build
-          key: matori-smoke-86953c4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/QA/**/*.swift', 'ios/project-health-materials-smoke.yml') }}
-          restore-keys: matori-smoke-86953c4-${{ runner.os }}-${{ runner.arch }}-
+          key: matori-smoke-a9db11c-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/QA/**/*.swift', 'ios/project-health-materials-smoke.yml') }}
+          restore-keys: |
+            matori-smoke-a9db11c-${{ runner.os }}-${{ runner.arch }}-
+            matori-smoke-86953c4-${{ runner.os }}-${{ runner.arch }}-
       - name: Build and verify simulator app
         timeout-minutes: 10
         run: |
@@ -43,8 +51,7 @@ jobs:
             build-for-testing 2>&1 | tee "$RUNNER_TEMP/smoke-evidence/build.log"
           products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
           codesign --verify --strict "$products/iBorcuha.app"
-          codesign --verify --strict "$products/MatoriHealthFixture.app"
-          test "$(plutil -extract CFBundleVersion raw -o - "$products/iBorcuha.app/Info.plist")" = 5
+          test "$(plutil -extract CFBundleVersion raw -o - "$products/iBorcuha.app/Info.plist")" = 6
       - uses: actions/cache/save@v4
         continue-on-error: true
         if: steps.smoke-cache.outputs.cache-hit != 'true'
@@ -56,13 +63,13 @@ jobs:
         run: |
           xcrun simctl list -j > "$RUNNER_TEMP/smoke-evidence/simulators.json"
           python3 ios/QA/prepare-simulator.py "$RUNNER_TEMP/smoke-evidence/simulators.json"
-      - name: Boot the iPhone and install the HealthKit writer
+      - name: Boot the iPhone and set the system appearance
         timeout-minutes: 14
         run: |
-          products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
           xcrun simctl bootstatus "$SMOKE_SIMULATOR" -b
+          xcrun simctl ui "$SMOKE_SIMULATOR" appearance "$SMOKE_APPEARANCE" || true
+          xcrun simctl ui "$SMOKE_SIMULATOR" appearance > "$RUNNER_TEMP/smoke-evidence/appearance.txt" || true
           xcrun simctl status_bar "$SMOKE_SIMULATOR" override --time '9:41' --batteryLevel 100 || true
-          xcrun simctl install "$SMOKE_SIMULATOR" "$products/MatoriHealthFixture.app"
       - name: Run iOS UI tests
         timeout-minutes: 15
         run: |
@@ -74,6 +81,7 @@ jobs:
           test_run=$(find "$RUNNER_TEMP/smoke-build/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)
           test -f "$test_run"
           xcodebuild -xctestrun "$test_run" -destination "id=$SMOKE_SIMULATOR" \
+            -only-testing:HealthMaterialsSmoke/ColdSessionSmoke \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/smoke-evidence/Smoke.xcresult" \
             test-without-building 2>&1 | tee "$RUNNER_TEMP/smoke-evidence/test.log"
       - name: Export screenshots
@@ -94,6 +102,6 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: matori-health-materials-smoke
+          name: matori-cold-session-${{ matrix.appearance }}
           path: ${{ runner.temp }}/smoke-evidence
           retention-days: 7
