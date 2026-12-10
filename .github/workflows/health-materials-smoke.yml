@@ -23,25 +23,28 @@ jobs:
           xcodebuild -showsdks
       - name: Generate the test project
         run: |
+          mkdir -p "$RUNNER_TEMP/smoke-evidence"
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate --spec ios/project-health-materials-smoke.yml
-      - name: Create a clean iPhone simulator
-        run: |
-          mkdir -p "$RUNNER_TEMP/smoke-evidence"
-          xcrun simctl list -j > "$RUNNER_TEMP/smoke-evidence/simulators.json"
-          python3 ios/QA/prepare-simulator.py "$RUNNER_TEMP/smoke-evidence/simulators.json"
       - name: Build and verify simulator app
+        timeout-minutes: 10
         run: |
           set -o pipefail
           xcodebuild -project ios/iBorcuha.xcodeproj -scheme HealthMaterialsSmoke \
-            -destination "id=$SMOKE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/smoke-build" \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/smoke-build" \
             CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=CI00000000 \
-            build-for-testing | tee "$RUNNER_TEMP/smoke-evidence/build.log"
+            build-for-testing 2>&1 | tee "$RUNNER_TEMP/smoke-evidence/build.log"
           products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
           codesign --verify --strict "$products/iBorcuha.app"
           codesign --verify --strict "$products/MatoriHealthFixture.app"
           test "$(plutil -extract CFBundleVersion raw -o - "$products/iBorcuha.app/Info.plist")" = 5
+      - name: Create a clean iPhone simulator
+        timeout-minutes: 5
+        run: |
+          xcrun simctl list -j > "$RUNNER_TEMP/smoke-evidence/simulators.json"
+          python3 ios/QA/prepare-simulator.py "$RUNNER_TEMP/smoke-evidence/simulators.json"
       - name: Run iOS UI tests
+        timeout-minutes: 12
         run: |
           set -o pipefail
           products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
@@ -52,10 +55,11 @@ jobs:
           fixture_pid=$!
           trap 'kill "$fixture_pid"' EXIT
           curl --retry 5 --retry-connrefused --silent --show-error --fail http://127.0.0.1:3100/healthz
-          xcodebuild -project ios/iBorcuha.xcodeproj -scheme HealthMaterialsSmoke \
-            -destination "id=$SMOKE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/smoke-build" \
+          test_run=$(find "$RUNNER_TEMP/smoke-build/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)
+          test -f "$test_run"
+          xcodebuild -xctestrun "$test_run" -destination "id=$SMOKE_SIMULATOR" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/smoke-evidence/Smoke.xcresult" \
-            test-without-building | tee "$RUNNER_TEMP/smoke-evidence/test.log"
+            test-without-building 2>&1 | tee "$RUNNER_TEMP/smoke-evidence/test.log"
       - name: Export screenshots
         if: always()
         run: |
