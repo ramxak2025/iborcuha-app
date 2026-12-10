@@ -60,8 +60,12 @@ final class HealthMaterialsSmoke: XCTestCase {
         tab("Главная")
         tap(app.buttons["Профиль"])
         tap(app.buttons["Выйти"])
-        let confirmation = app.buttons.matching(identifier: "Выйти").lastMatch
-        tap(confirmation)
+        let confirmation = app.sheets.buttons["Выйти"].firstMatch
+        if confirmation.waitForExistence(timeout: 3) {
+            tap(confirmation)
+        } else {
+            tap(app.buttons.matching(identifier: "Выйти").firstMatch)
+        }
         XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 20), app.debugDescription)
     }
 

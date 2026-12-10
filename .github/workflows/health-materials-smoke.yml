@@ -18,7 +18,7 @@ jobs:
           fetch-depth: 0
       - name: Confirm production inputs
         run: |
-          git diff --exit-code c1baeda -- ios/App ios/Packages ios/Configuration ios/project.yml
+          git diff --exit-code 86953c4256e952a93e0355ab5a81549aff6d3462 -- ios/App ios/Packages ios/Configuration ios/project.yml
           xcodebuild -version
           xcodebuild -showsdks
       - name: Generate the test project
