@@ -1,0 +1,66 @@
+name: Matori Health and Materials Smoke
+on:
+  push:
+    branches: [codex/health-materials-smoke]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Confirm production inputs
+        run: |
+          git diff --exit-code c1baeda -- ios/App ios/Packages ios/Configuration ios/project.yml
+          xcodebuild -version
+          xcodebuild -showsdks
+      - name: Generate the test project
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate --spec ios/project-health-materials-smoke.yml
+      - name: Create a clean iPhone simulator
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke-evidence"
+          xcrun simctl list -j > "$RUNNER_TEMP/smoke-evidence/simulators.json"
+          python3 ios/QA/prepare-simulator.py "$RUNNER_TEMP/smoke-evidence/simulators.json"
+      - name: Build and verify simulator app
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/iBorcuha.xcodeproj -scheme HealthMaterialsSmoke \
+            -destination "id=$SMOKE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/smoke-build" \
+            CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=CI00000000 \
+            build-for-testing | tee "$RUNNER_TEMP/smoke-evidence/build.log"
+          products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
+          codesign --verify --strict "$products/iBorcuha.app"
+          codesign --verify --strict "$products/MatoriHealthFixture.app"
+          test "$(plutil -extract CFBundleVersion raw -o - "$products/iBorcuha.app/Info.plist")" = 5
+      - name: Run iOS UI tests
+        run: |
+          set -o pipefail
+          products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
+          xcrun simctl bootstatus "$SMOKE_SIMULATOR" -b
+          xcrun simctl status_bar "$SMOKE_SIMULATOR" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl install "$SMOKE_SIMULATOR" "$products/MatoriHealthFixture.app"
+          xcodebuild -project ios/iBorcuha.xcodeproj -scheme HealthMaterialsSmoke \
+            -destination "id=$SMOKE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/smoke-build" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/smoke-evidence/Smoke.xcresult" \
+            test-without-building | tee "$RUNNER_TEMP/smoke-evidence/test.log"
+      - name: Export screenshots
+        if: always()
+        run: |
+          bundle="$RUNNER_TEMP/smoke-evidence/Smoke.xcresult"
+          if test -d "$bundle"; then
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/smoke-evidence/screenshots"
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: matori-health-materials-smoke
+          path: ${{ runner.temp }}/smoke-evidence
+          retention-days: 7

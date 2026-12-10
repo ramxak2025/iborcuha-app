@@ -1,0 +1,39 @@
+include:
+  - project.yml
+targets:
+  HealthWriter:
+    type: application
+    platform: iOS
+    sources:
+      - path: QA/HealthWriter/Writer.swift
+    settings:
+      base:
+        PRODUCT_NAME: MatoriHealthFixture
+        PRODUCT_BUNDLE_IDENTIFIER: ru.iborcuha.qa.healthwriter
+        CODE_SIGN_ENTITLEMENTS: QA/HealthWriter/Writer.entitlements
+        INFOPLIST_FILE: QA/HealthWriter/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+  HealthMaterialsSmoke:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [QA/Smoke]
+    dependencies:
+      - target: iBorcuha
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.iborcuha.qa.health-materials
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: iBorcuha
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  HealthMaterialsSmoke:
+    build:
+      targets:
+        iBorcuha: [test]
+        HealthWriter: [test]
+        HealthMaterialsSmoke: [test]
+    test:
+      config: Debug
+      targets: [HealthMaterialsSmoke]
+      language: ru
+      region: RU
