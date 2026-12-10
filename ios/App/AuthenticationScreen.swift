@@ -164,11 +164,11 @@ struct AuthenticationScreen: View {
     }
 
     private func loadPendingAtEntry() async {
-        guard !loadedPending, let client = model.client else { return }
-        loadedPending = true
+        guard !loadedPending, !initialLookupSuperseded, let client = model.client else { return }
         do {
             let saved = try await client.pendingRegistration()
             guard !Task.isCancelled, !initialLookupSuperseded else { return }
+            loadedPending = true
             pending = saved
             if let saved, !formWasEdited, stage == .login, email.isEmpty, password.isEmpty,
                focus == nil, model.authLink == nil, model.authNotice == nil {
@@ -176,8 +176,9 @@ struct AuthenticationScreen: View {
                 change(to: .verify)
             }
         } catch {
-            guard !Task.isCancelled, !initialLookupSuperseded, !formWasEdited else { return }
-            pendingLookupError = readableError(error)
+            guard !Task.isCancelled, !initialLookupSuperseded else { return }
+            loadedPending = true
+            if !formWasEdited { pendingLookupError = readableError(error) }
         }
     }
 
