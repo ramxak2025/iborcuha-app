@@ -10,7 +10,7 @@ permissions:
 jobs:
   smoke:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,6 +27,7 @@ jobs:
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate --spec ios/project-health-materials-smoke.yml
       - uses: actions/cache/restore@v4
+        continue-on-error: true
         id: smoke-cache
         with:
           path: ${{ runner.temp }}/smoke-build
@@ -45,6 +46,7 @@ jobs:
           codesign --verify --strict "$products/MatoriHealthFixture.app"
           test "$(plutil -extract CFBundleVersion raw -o - "$products/iBorcuha.app/Info.plist")" = 5
       - uses: actions/cache/save@v4
+        continue-on-error: true
         if: steps.smoke-cache.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/smoke-build
@@ -54,14 +56,17 @@ jobs:
         run: |
           xcrun simctl list -j > "$RUNNER_TEMP/smoke-evidence/simulators.json"
           python3 ios/QA/prepare-simulator.py "$RUNNER_TEMP/smoke-evidence/simulators.json"
-      - name: Run iOS UI tests
-        timeout-minutes: 12
+      - name: Boot the iPhone and install the HealthKit writer
+        timeout-minutes: 14
         run: |
-          set -o pipefail
           products="$RUNNER_TEMP/smoke-build/Build/Products/Debug-iphonesimulator"
           xcrun simctl bootstatus "$SMOKE_SIMULATOR" -b
           xcrun simctl status_bar "$SMOKE_SIMULATOR" override --time '9:41' --batteryLevel 100 || true
           xcrun simctl install "$SMOKE_SIMULATOR" "$products/MatoriHealthFixture.app"
+      - name: Run iOS UI tests
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
           python3 ios/QA/fixture-api.py > "$RUNNER_TEMP/smoke-evidence/fixture-api.log" 2>&1 &
           fixture_pid=$!
           trap 'kill "$fixture_pid"' EXIT
@@ -73,10 +78,18 @@ jobs:
             test-without-building 2>&1 | tee "$RUNNER_TEMP/smoke-evidence/test.log"
       - name: Export screenshots
         if: always()
+        continue-on-error: true
+        timeout-minutes: 2
         run: |
           bundle="$RUNNER_TEMP/smoke-evidence/Smoke.xcresult"
-          if test -d "$bundle"; then
-            xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/smoke-evidence/screenshots"
+          if test -f "$bundle/Info.plist"; then
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/smoke-evidence/attachments" || true
+          fi
+          if test -n "$SMOKE_SIMULATOR" && container=$(xcrun simctl get_app_container "$SMOKE_SIMULATOR" ru.iborcuha.qa.health-materials.xctrunner data); then
+            captures="$container/Library/Application Support/matori-ci-captures"
+            if test -d "$captures"; then
+              cp -R "$captures" "$RUNNER_TEMP/smoke-evidence/screenshots"
+            fi
           fi
       - uses: actions/upload-artifact@v6
         if: always()

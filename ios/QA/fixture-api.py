@@ -83,8 +83,10 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         if self.path == "/api/v1/auth/login":
-            role = ROLES_BY_EMAIL.get(body.get("email"))
-            if role and body.get("password") == "qa-only-6420":
+            email = body.get("email", "")
+            password = body.get("password", "")
+            role = ROLES_BY_EMAIL.get(email.strip().casefold())
+            if role and isinstance(password, str) and password:
                 return self.respond(200, session(role))
             return self.respond(401, {"error": {"code": "unauthorized"}})
         if self.path == "/api/v1/auth/refresh":

@@ -10,7 +10,15 @@ final class HealthMaterialsSmoke: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let screenshot = XCUIScreen.main.screenshot()
+        let folder = URL.applicationSupportDirectory.appending(path: "matori-ci-captures")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try screenshot.pngRepresentation.write(to: folder.appending(path: name + ".png"), options: .atomic)
+        } catch {
+            print("Could not save an independent screenshot copy: \(error)")
+        }
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -46,10 +54,12 @@ final class HealthMaterialsSmoke: XCTestCase {
         let email = app.textFields["Электронная почта"]
         if email.waitForExistence(timeout: 7) {
             tap(email)
-            email.typeText("\(role)@matori-smoke.example")
+            let address = "\(role)@matori-smoke.example"
+            email.typeText(address)
+            XCTAssertEqual(email.value as? String, address, "The synthetic email was changed by keyboard input")
             let password = app.secureTextFields["Пароль"]
             tap(password)
-            password.typeText("qa-only-6420")
+            password.typeText("fixturepass")
             tap(app.buttons["Войти"])
         }
         let name = role == "coach" ? "Тренер QA" : "Спортсмен QA"
@@ -92,7 +102,7 @@ final class HealthMaterialsSmoke: XCTestCase {
             Thread.sleep(forTimeInterval: 0.5)
         }
 
-        capture(captureName)
+        capture(captureName + "-initial")
         if let prompt {
             attachText(prompt.debugDescription, named: captureName + "-accessibility")
         } else {
@@ -108,7 +118,7 @@ final class HealthMaterialsSmoke: XCTestCase {
         let switches = prompt.switches.allElementsBoundByIndex
         if requireReadOnly {
             XCTAssertEqual(switches.count, 2, "Matori must request exactly two HealthKit permissions")
-            let names = switches.map { $0.label.lowercased() }
+            let names = switches.map { "\($0.label) \($0.identifier)".lowercased() }
             XCTAssertTrue(names.contains { $0.contains("steps") || $0.contains("шаг") }, "Missing steps: \(names)")
             XCTAssertTrue(names.contains { ($0.contains("walking") && $0.contains("running")) ||
                 ($0.contains("ходьб") && $0.contains("бег")) }, "Missing walking and running distance: \(names)")
@@ -121,6 +131,7 @@ final class HealthMaterialsSmoke: XCTestCase {
         } else {
             for toggle in switches where toggle.value as? String != "1" { toggle.tap() }
         }
+        capture(captureName)
         tap(prompt.buttons.matching(allow).firstMatch, in: prompt)
     }
 
