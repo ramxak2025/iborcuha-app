@@ -246,6 +246,7 @@ private struct ActivityHealthView: View {
 
 private struct ActivityWeekView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var metric: ActivityMetric
     @Binding var selectedDate: Date?
     let days: [ActivityDay]
@@ -323,15 +324,18 @@ private struct ActivityWeekView: View {
     private func dayReadout(_ day: ActivityDay) -> some View {
         let date = day.date.formatted(.dateTime.day().month(.wide).locale(.russianActivity))
         let value = metric.value(for: day).map { metric.formatted($0, withUnit: true) } ?? "Нет данных"
+        let reading = Text(value).fontWeight(.semibold).monospacedDigit()
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: day.date)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(date).fixedSize()
                 Spacer(minLength: 0)
-                Text(value).fontWeight(.semibold).fixedSize()
+                reading.fixedSize()
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(date)
-                Text(value).fontWeight(.semibold)
+                reading
             }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

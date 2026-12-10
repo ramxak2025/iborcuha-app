@@ -52,6 +52,8 @@
 	<string>Камера нужна для сканирования QR-кода тренировки.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Matori читает шаги и дистанцию ходьбы и бега, чтобы показать вашу активность за последние 7 дней на этом устройстве.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Matori использует «Здоровье» только для чтения шагов и дистанции ходьбы и бега.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

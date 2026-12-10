@@ -35,6 +35,8 @@ xcodebuild -project ios/iBorcuha.xcodeproj -scheme iBorcuha \
 
 Debug и Release используют entitlement `development` и передают серверу окружение `sandbox`. Для распространения используйте конфигурацию `Distribution` и профиль `iBorcuha App Store HealthKit` с `aps-environment = production` и `com.apple.developer.healthkit = true`. После экспорта проверьте наличие HealthKit в подписи и совпадение `aps-environment` с `BorcuhaAPNSEnvironment` в `Info.plist`. Оба значения окружения берутся из `BORCUHA_APS_ENTITLEMENT` при сборке. Повторная подпись при экспорте меняет entitlements подписи. Используйте архив соответствующей конфигурации, чтобы сохранить согласованность. [Настройка TestFlight](TESTFLIGHT.md) · [Apple APS Environment Entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/aps-environment)
 
+При проверке загрузки App Store Connect потребовал `NSHealthUpdateUsageDescription` даже для чтения с пустым `toShare` (`ITMS-90683`). Поэтому в `Info.plist` есть оба текста для HealthKit, а системный запрос разрешений по-прежнему содержит только типы для чтения.
+
 Для разработки с wildcard-профилем сгенерируйте проект командой `xcodegen generate --spec ios/project-no-push.yml`, затем выполните команду архива Release выше. Если профиль уже доступен локально, опустите `-allowProvisioningUpdates`. На физическом iPhone эта сборка показывает, что push и чтение Apple Health недоступны. Чтобы снова собрать для устройства с этими возможностями, сгенерируйте проект из `ios/project.yml` и используйте профиль для явного App ID. Установка на физическое устройство или распространение требуют подходящего профиля и отдельного процесса экспорта.
 
 ## Внутренний TestFlight

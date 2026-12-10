@@ -66,5 +66,6 @@ jobs:
           test "$(plutil -extract application-identifier raw -o - "$xcent")" = CI00000000.ru.iborcuha.app
           test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.healthkit' "$xcent")" = true
           test -n "$(plutil -extract NSHealthShareUsageDescription raw -o - "$app/Info.plist")"
+          test -n "$(plutil -extract NSHealthUpdateUsageDescription raw -o - "$app/Info.plist")"
           otool -l "$app/iBorcuha" | grep -w __entitlements
           plutil -lint "$app/PrivacyInfo.xcprivacy"
