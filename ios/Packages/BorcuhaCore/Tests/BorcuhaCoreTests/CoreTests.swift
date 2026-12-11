@@ -174,6 +174,25 @@ struct ClientTests {
         #expect(await offlineTransport.refreshCount == 2)
     }
 
+    @Test
+    func retryPersistsAlreadyRotatedCredentialsAfterKeychainWriteFailure() async throws {
+        let url = try #require(URL(string: "https://example.test/api/v1"))
+        let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
+        let store = UnavailableWritesTokenStore()
+        try store.save("saved-token", accountID: "athlete")
+        store.writesUnavailable.withLock { $0 = true }
+        let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: store)
+
+        await #expect(throws: BorcuhaError.credentialsUnavailable) { try await client.restoreSession() }
+        #expect(store.read() == "saved-token")
+        #expect(await client.currentSessionInvalidation == nil)
+
+        store.writesUnavailable.withLock { $0 = false }
+        #expect(try await client.restoreSession()?.id == "athlete")
+        #expect(store.read() == "refresh-2")
+        #expect(await transport.refreshCount == 1)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func concurrentColdRestoresReadAndRotateCredentialsOnce() async throws {
         let (client, transport, store) = try makeClient(holdRefresh: true)
@@ -187,6 +206,49 @@ struct ClientTests {
         #expect(accounts.map { $0?.id } == ["athlete", "athlete"])
         #expect(store.readCount == 1)
         #expect(await transport.refreshCount == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingColdRestoreStillPersistsAnInFlightTokenRotation() async throws {
+        let (client, transport, store) = try makeClient(holdRefresh: true)
+        store.save("saved-token", accountID: "athlete")
+        let restoring = Task { try await client.restoreSession() }
+        await transport.waitForRefresh()
+        restoring.cancel()
+        await transport.releaseRefresh()
+
+        await #expect(throws: CancellationError.self) { try await restoring.value }
+        #expect(store.read() == "refresh-2")
+        #expect(store.accountID == "athlete")
+        #expect(try await client.login(email: "coach@example.com", password: "password02").email == "coach@example.com")
+        #expect(store.read() == "refresh-3")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingAnExplicitLoginAttemptPreventsCredentialCommit() async throws {
+        let (client, transport, store) = try makeClient(holdLogin: true)
+        store.save("saved-token", accountID: "previous-owner")
+        let attempt = BorcuhaClient.LoginAttempt()
+        let loggingIn = Task {
+            try await client.login(email: "coach@example.com", password: "password02", attempt: attempt)
+        }
+        await transport.waitForLogin()
+        #expect(attempt.cancelUnlessCommitted() == nil)
+        await transport.releaseLogin()
+
+        await #expect(throws: CancellationError.self) { try await loggingIn.value }
+        #expect(store.read() == "saved-token")
+        #expect(store.accountID == "previous-owner")
+    }
+
+    @Test
+    func cancellingAfterCommitFindsTheAlreadyAcceptedAccount() async throws {
+        let (client, _, store) = try makeClient()
+        let attempt = BorcuhaClient.LoginAttempt()
+        let account = try await client.login(email: "coach@example.com", password: "password02", attempt: attempt)
+
+        #expect(attempt.cancelUnlessCommitted() == account)
+        #expect(store.read() == "refresh-3")
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -334,6 +396,20 @@ private final class MemoryTokenStore: RefreshTokenStore {
     func save(_ token: String) { storage.withLock { $0 = (token, nil) } }
     func save(_ token: String, accountID: String) { storage.withLock { $0 = (token, accountID) } }
     func clear() { storage.withLock { $0 = nil } }
+}
+
+private final class UnavailableWritesTokenStore: RefreshTokenStore {
+    let writesUnavailable = OSAllocatedUnfairLock(initialState: false)
+    private let store = MemoryTokenStore()
+
+    func read() -> String? { store.read() }
+    func save(_ token: String) throws { try save(token, accountID: "") }
+    func clear() { store.clear() }
+
+    func save(_ token: String, accountID: String) throws {
+        guard !writesUnavailable.withLock({ $0 }) else { throw BorcuhaError.credentialsUnavailable }
+        store.save(token, accountID: accountID)
+    }
 }
 
 private actor MockTransport: BorcuhaTransport {

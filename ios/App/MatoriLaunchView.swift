@@ -1,91 +1,52 @@
 import SwiftUI
 
-/// The launch storyboard uses the same asset coordinates, including each
-/// master's original optical margins. Both resolve the system appearance.
-struct MatoriLaunchMasthead: View {
-    var body: some View {
-        GeometryReader { geometry in
-            let logoWidth = min(232, geometry.size.width * 0.58)
-            let logoHeight = logoWidth * 328 / 1083.099616
-            ZStack(alignment: .topLeading) {
-                Image("BrandLockup")
-                    .resizable().renderingMode(.original).scaledToFit()
-                    .frame(width: logoWidth, height: logoHeight)
-                    .offset(x: 10, y: 12)
-                Image("BrandRibbon")
-                    .resizable().renderingMode(.original).scaledToFit()
-                    .frame(width: 204, height: 204 * 240 / 448)
-                    .offset(x: geometry.size.width - 116, y: 18)
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-            .clipped()
-        }
-        .frame(height: 128)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Matori")
-        .accessibilityAddTraits(.isImage)
-    }
+enum AuthenticationMotion {
+    static let entrance = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.28)
+    static let feedback = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.16)
 }
 
-struct MatoriSessionRecoveryView: View {
+/// The storyboard and sign-in use the same inset and the same two brand masters.
+/// Only the separately cropped upper ribbon moves when the live form appears.
+struct MatoriLaunchMasthead: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let state: SessionRestorationState
-    let activeTimer: Bool
-    let openTimer: () -> Void
-    let retry: () -> Void
-    let signIn: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let width: CGFloat
+    let entered: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                MatoriLaunchMasthead()
-                VStack(alignment: .leading, spacing: 12) {
-                    switch state {
-                    case .idle, .restoring, .slow:
-                        Text("Открываем профиль")
-                            .font(TrainingStyle.display(.title))
-                            .accessibilityAddTraits(.isHeader)
-                        if state == .slow {
-                            Text("Ждём ответа сервера. Таймер доступен на этом iPhone.")
-                                .font(.body)
-                                .foregroundStyle(TrainingStyle.secondaryText)
-                                .transition(.opacity)
-                        }
-                    case .failed(let reason):
-                        Text("Не удалось открыть профиль")
-                            .font(TrainingStyle.display(.title))
-                            .accessibilityAddTraits(.isHeader)
-                        Text(reason).foregroundStyle(TrainingStyle.secondaryText)
-                        Button("Повторить", action: retry)
-                            .buttonStyle(SportPrimaryButtonStyle())
-                            .padding(.top, 6)
-                    }
-                    if activeTimer || state == .slow || failed {
-                        Button(action: openTimer) {
-                            Label(activeTimer ? "Вернуться к таймеру" : "Таймер без входа", systemImage: "timer")
-                        }
-                        .buttonStyle(TrainingTextButtonStyle())
-                    }
-                    if failed {
-                        Button("Войти в другой аккаунт", action: signIn)
-                            .buttonStyle(TrainingTextButtonStyle())
-                    }
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 24)
-                .padding(.bottom, 24)
-            }
-            .frame(maxWidth: 520, alignment: .leading)
-            .frame(maxWidth: .infinity)
+        let logoWidth = min(224, width * 0.62)
+        let ribbonWidth = width * 0.74
+        let travel: CGFloat = entered || reduceMotion ? 0 : 32
+        VStack(alignment: .leading, spacing: 4) {
+            Image("BrandLockup")
+                .resizable().renderingMode(.original).scaledToFit()
+                .frame(width: logoWidth, height: logoWidth * 328 / 1083.099616)
+                .padding(.leading, 20 - logoWidth * 64 / 1083.099616)
+                .accessibilityLabel("Matori")
+            Text("Сервис для управления клубом и тренировками")
+                .font(.custom("GolosText-Regular", size: 15, relativeTo: .subheadline))
+                .foregroundStyle(TrainingStyle.ivory)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 20)
+                .padding(.trailing, typeSize.isAccessibilitySize ? 20 : width * 0.36)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .foregroundStyle(TrainingStyle.posterInk)
-        .background(Color("LaunchCanvas").ignoresSafeArea())
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: state == .slow)
-    }
-
-    private var failed: Bool {
-        if case .failed = state { return true }
-        return false
+        .padding(.top, 5)
+        .padding(.bottom, 19)
+        .frame(width: width, alignment: .leading)
+        .frame(minHeight: 138, alignment: .center)
+        .overlay(alignment: .topTrailing) {
+            if !typeSize.isAccessibilitySize {
+                Image("BrandRibbon")
+                    .resizable().renderingMode(.original).scaledToFit()
+                    .frame(width: ribbonWidth, height: ribbonWidth * 240 / 448)
+                    .offset(x: ribbonWidth - 116 + travel, y: 23 + travel)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .background(Color("AuthMasthead"))
+        .clipped()
+        .accessibilityElement(children: .combine)
     }
 }

@@ -30,7 +30,7 @@ Athletes and martial-arts coaches. One account may be both. Athletes are indepen
 
 ## Athlete tools
 
-1. **Round timer.** Give athletes a local interval timer they can use at the mat. A program defines preparation, work, rest and the number of rounds. Users can save programs and return to an active timer after locking the phone.
+1. **Round timer.** Athletes and coaches open the local timer from Home after signing in. A program defines preparation, work, rest and the number of rounds. Users can save programs and return to an active timer after locking the phone.
 2. **Apple Health.** An athlete can connect step count and walking/running distance from Progress. Each metric has its own iOS read permission. The seven-day view uses local calendar dates and distinguishes missing measurements from zero. The choice to display activity belongs to the current account on that iPhone. Measurements stay on the device.
 3. **Training materials.** Athletes browse the videos shared with them by technique or search by title, coach and category. Coaches select a category or enter their own when publishing a link. Older categories and each material’s group access carry forward.
 

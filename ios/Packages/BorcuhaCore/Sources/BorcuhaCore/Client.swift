@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct Session: Decodable, Sendable {
     let accessToken: String
@@ -33,6 +34,34 @@ private struct ErrorEnvelope: Decodable {
 }
 
 public actor BorcuhaClient {
+    public final class LoginAttempt: Sendable {
+        private enum State: Sendable {
+            case pending, cancelled, committed(Account)
+        }
+
+        private let state = OSAllocatedUnfairLock(initialState: State.pending)
+
+        public init() {}
+
+        /// Cancels this attempt or returns the account if persistence already won the race.
+        public func cancelUnlessCommitted() -> Account? {
+            state.withLock {
+                if case .committed(let account) = $0 { return account }
+                $0 = .cancelled
+                return nil
+            }
+        }
+
+        fileprivate func commit(_ account: Account, save: () throws -> Void) throws {
+            try state.withLockUnchecked {
+                guard case .pending = $0 else { throw CancellationError() }
+                try Task.checkCancellation()
+                try save()
+                $0 = .committed(account)
+            }
+        }
+    }
+
     /// Signals that the server definitively rejected a session. Consume from the account owner.
     public nonisolated let sessionInvalidations: AsyncStream<UUID>
 
@@ -41,6 +70,7 @@ public actor BorcuhaClient {
     private let tokenStore: any RefreshTokenStore
     private let registrationStore: any RefreshTokenStore
     private var session: Session?
+    private var needsRefreshTokenSave = false
     private var generation = UUID()
     private var expiredGeneration: UUID?
     private let sessionInvalidationContinuation: AsyncStream<UUID>.Continuation
@@ -137,24 +167,30 @@ public actor BorcuhaClient {
         }
     }
 
-    public func login(email: String, password: String) async throws -> Account {
+    public func login(email: String, password: String, attempt: LoginAttempt = .init()) async throws -> Account {
         let started = generation
         struct Input: Encodable { let email: String; let password: String }
         let result: Session = try await send("POST", ["auth", "login"], body: Input(email: email, password: password))
-        try Task.checkCancellation()
         // A successful explicit login can replace the prior session when its refresh expires.
         if expiredGeneration != started || session != nil { try checkGeneration(started) }
-        try tokenStore.save(result.refreshToken, accountID: result.user.id)
-        generation = UUID()
-        pendingRefresh = nil
-        suppressRestore = false
-        session = result
+        try attempt.commit(result.user) {
+            try tokenStore.save(result.refreshToken, accountID: result.user.id)
+            generation = UUID()
+            pendingRefresh = nil
+            suppressRestore = false
+            needsRefreshTokenSave = false
+            session = result
+        }
         clearPendingRegistration(for: result.user.email)
         return result.user
     }
 
     public func restoreSession() async throws -> Account? {
-        if let session { return session.user }
+        try Task.checkCancellation()
+        if let session {
+            try persistRotatedTokenIfNeeded()
+            return session.user
+        }
         do {
             return try await refreshSession().user
         } catch BorcuhaError.unauthenticated {
@@ -183,6 +219,10 @@ public actor BorcuhaClient {
     }
 
     private func refreshSession() async throws -> Session {
+        if needsRefreshTokenSave, let session {
+            try persistRotatedTokenIfNeeded()
+            return session
+        }
         let started = generation
         let refresh: (id: UUID, task: Task<Session, Error>)
         if let pendingRefresh {
@@ -204,12 +244,10 @@ public actor BorcuhaClient {
         case .success(let updated):
             if pendingRefresh?.id == refresh.id {
                 pendingRefresh = nil
-                do { try tokenStore.save(updated.refreshToken, accountID: updated.user.id) } catch {
-                    try? clearSession()
-                    throw error
-                }
                 session = updated
+                needsRefreshTokenSave = true
             }
+            try persistRotatedTokenIfNeeded()
             try Task.checkCancellation()
             return session ?? updated
         case .failure(let error):
@@ -227,11 +265,20 @@ public actor BorcuhaClient {
         }
     }
 
+    private func persistRotatedTokenIfNeeded() throws {
+        guard needsRefreshTokenSave, let session else { return }
+        // The server already rotated the credential. Retrying a failed Keychain write
+        // must reuse the response, since replaying the old token revokes the session.
+        try tokenStore.save(session.refreshToken, accountID: session.user.id)
+        needsRefreshTokenSave = false
+    }
+
     private func clearSession(expired: Bool = false) throws {
         expiredGeneration = expired ? generation : nil
         generation = UUID()
         pendingRefresh = nil
         suppressRestore = true
+        needsRefreshTokenSave = false
         session = nil
         if let expiredGeneration { sessionInvalidationContinuation.yield(expiredGeneration) }
         try tokenStore.clear()
@@ -273,6 +320,7 @@ public actor BorcuhaClient {
         let started = generation
         let initial: Session
         if let session {
+            try persistRotatedTokenIfNeeded()
             initial = session
         } else {
             initial = try await refreshSession()

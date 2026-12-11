@@ -12,7 +12,7 @@ final class RoundTimerController {
     private(set) var openRequestID: UUID?
     private(set) var lockScreenAlertsIssue: String?
     var isGuestPresetStorage: Bool { owner == RoundTimerStorage.guestKey }
-    var canSavePresets: Bool { authenticated || isGuestPresetStorage }
+    var canSavePresets: Bool { authenticated }
     private var customPresets: [RoundTimerPreset] = []
 
     var presets: [RoundTimerPreset] { RoundTimerPreset.builtIns + customPresets }
@@ -44,7 +44,6 @@ final class RoundTimerController {
     @ObservationIgnored private var cueRevision = UUID()
     @ObservationIgnored private var warnedTransitionID: String?
     @ObservationIgnored private var announceWorkOnResume = false
-    @ObservationIgnored private var reconcileRestoredNotifications = false
     @ObservationIgnored private var sceneActive = false
     @ObservationIgnored private var timerVisible = false
     @ObservationIgnored private var previousIdleTimerDisabled: Bool?
@@ -54,69 +53,31 @@ final class RoundTimerController {
         return wallAnchor.addingTimeInterval(Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
     }
 
-    init(storage: RoundTimerStorage = .init(), offlineOwner: String? = nil) {
+    init(storage: RoundTimerStorage = .init()) {
         self.storage = storage
-        (plan, customPresets, selectedPresetID, preferences) = storage.configuration(for: RoundTimerStorage.guestKey)
-        if let stored = storage.localRun() {
-            if stored.owner == RoundTimerStorage.guestKey || stored.owner == offlineOwner {
-                restore(stored)
-            } else {
-                quarantinedRun = stored
-            }
-            reconcileRestoredNotifications = true
-        }
+        quarantinedRun = storage.localRun()
         notifications.onIssueUpdate = { [weak self] issue in
             self?.lockScreenAlertsIssue = issue
         }
     }
 
-    func establishLocalOwner(_ owner: String) {
-        guard session == nil, let quarantinedRun else { return }
-        guard quarantinedRun.owner == owner else {
-            clearNotificationRouting()
-            return
-        }
-        self.quarantinedRun = nil
-        restore(quarantinedRun)
-        checkpoint()
-        synchronizeNotifications(clearDelivered: false)
-        synchronizeForeground()
-        openPendingNotificationRoute()
-    }
-
-    func discardUnverifiedAccountRun() {
-        guard !authenticated else { return }
-        if !isGuestPresetStorage {
-            signOut()
-        } else if quarantinedRun != nil {
-            quarantinedRun = nil
-            clearNotificationRouting()
-            storage.saveLocalRun(nil)
-            synchronizeNotifications(clearDelivered: true)
-        }
-    }
-
     private func restore(_ stored: RoundTimerStorage.LocalRun) {
         owner = stored.owner
-        if !isGuestPresetStorage { customPresets = [] }
         var restored = stored.session
         restored.rebase(from: Date(), to: logicalNow)
         session = restored
-        plan = restored.plan
-        if !isGuestPresetStorage || presets.first(where: { $0.id == selectedPresetID })?.plan != plan {
-            selectedPresetID = nil
-        }
         preferences = stored.preferences
     }
 
     func authenticate(origin: URL, id: String) {
         let newOwner = RoundTimerStorage.accountKey(origin: origin, accountID: id)
         if authenticated, newOwner == owner { return }
-        let offlinePreferences = owner == newOwner && isActive ? preferences : nil
-        if let quarantinedRun, quarantinedRun.owner == newOwner, session == nil {
+        if let quarantinedRun, session == nil,
+           quarantinedRun.owner == newOwner || quarantinedRun.owner == RoundTimerStorage.guestKey {
             restore(quarantinedRun)
         }
         quarantinedRun = nil
+        let runPreferences = owner == newOwner && isActive ? preferences : nil
         let adoptGuestRun = isGuestPresetStorage && isActive
         let keepRun = session != nil && (owner == newOwner || adoptGuestRun)
         if !keepRun {
@@ -128,8 +89,8 @@ final class RoundTimerController {
         owner = newOwner
         authenticated = true
         (plan, customPresets, selectedPresetID, preferences) = storage.configuration(for: newOwner)
-        if let offlinePreferences, offlinePreferences != preferences {
-            preferences = offlinePreferences
+        if let runPreferences, runPreferences != preferences {
+            preferences = runPreferences
             saveConfiguration()
         } else if keepRun {
             checkpoint()
@@ -154,6 +115,7 @@ final class RoundTimerController {
     }
 
     func requestOpen() {
+        guard authenticated else { return }
         openRequestID = UUID()
     }
 
@@ -162,15 +124,15 @@ final class RoundTimerController {
     }
 
     func resolveNotificationRoute(_ route: RoundTimerNotificationRoute) {
-        let matchesSession = route.account == owner && route.sessionID == session?.id
-        let matchesQuarantinedRun = route.account == quarantinedRun?.owner && route.sessionID == quarantinedRun?.session.id
-        guard matchesSession || matchesQuarantinedRun else { return }
-        if let identifier = route.notificationID, !handledNotificationIDs.insert(identifier).inserted { return }
-        if matchesSession {
+        guard let identifier = route.notificationID, route.account != RoundTimerStorage.guestKey else { return }
+        if authenticated {
+            guard route.account == owner, route.sessionID == session?.id,
+                  isActive, handledNotificationIDs.insert(identifier).inserted else { return }
             checkpoint()
             requestOpen()
         } else {
-            // A cold-start notification can arrive before the saved run's owner is verified.
+            guard route.account == quarantinedRun?.owner, route.sessionID == quarantinedRun?.session.id,
+                  handledNotificationIDs.insert(identifier).inserted else { return }
             pendingNotificationRoute = route
         }
     }
@@ -178,7 +140,7 @@ final class RoundTimerController {
     private func openPendingNotificationRoute() {
         let pending = pendingNotificationRoute
         pendingNotificationRoute = nil
-        guard let pending, pending.account == owner, pending.sessionID == session?.id else { return }
+        guard let pending, pending.account == owner, pending.sessionID == session?.id, isActive else { return }
         requestOpen()
     }
 
@@ -206,15 +168,14 @@ final class RoundTimerController {
         sceneActive = active
         if !active { feedback.stop() }
         checkpoint()
-        if (active && preferences.lockScreenAlertsEnabled) || reconcileRestoredNotifications || session?.status == .finished {
-            reconcileRestoredNotifications = false
-            synchronizeNotifications(clearDelivered: quarantinedRun != nil)
+        if authenticated && ((active && preferences.lockScreenAlertsEnabled) || session?.status == .finished) {
+            synchronizeNotifications(clearDelivered: false)
         }
         synchronizeForeground()
     }
 
     func setTimerVisible(_ visible: Bool) {
-        timerVisible = visible
+        timerVisible = authenticated && visible
         updateIdleTimer()
     }
 
@@ -223,14 +184,14 @@ final class RoundTimerController {
     }
 
     func setPlan(_ plan: RoundPlan) {
-        guard !isActive else { return }
+        guard authenticated, !isActive else { return }
         self.plan = plan
         selectedPresetID = nil
         saveConfiguration()
     }
 
     func applyPreset(_ preset: RoundTimerPreset) {
-        guard !isActive, presets.contains(preset) else { return }
+        guard authenticated, !isActive, presets.contains(preset) else { return }
         plan = preset.plan
         selectedPresetID = preset.id
         saveConfiguration()
@@ -249,13 +210,14 @@ final class RoundTimerController {
     }
 
     func deletePreset(_ id: UUID) {
+        guard authenticated else { return }
         customPresets.removeAll { $0.id == id }
         if selectedPresetID == id { selectedPresetID = nil }
         saveConfiguration()
     }
 
     func setSoundEnabled(_ enabled: Bool) {
-        guard preferences.soundEnabled != enabled else { return }
+        guard authenticated, preferences.soundEnabled != enabled else { return }
         preferences.soundEnabled = enabled
         if !enabled { feedback.stop() }
         saveConfiguration()
@@ -263,17 +225,20 @@ final class RoundTimerController {
     }
 
     func setHapticsEnabled(_ enabled: Bool) {
+        guard authenticated else { return }
         preferences.hapticsEnabled = enabled
         saveConfiguration()
     }
 
     func setWarningsEnabled(_ enabled: Bool) {
+        guard authenticated else { return }
         preferences.warningsEnabled = enabled
         saveConfiguration()
         synchronizeForeground()
     }
 
     func setKeepAwakeEnabled(_ enabled: Bool) {
+        guard authenticated else { return }
         preferences.keepAwakeEnabled = enabled
         saveConfiguration()
         updateIdleTimer()
@@ -281,6 +246,7 @@ final class RoundTimerController {
 
     @discardableResult
     func setLockScreenAlertsEnabled(_ enabled: Bool) async -> Bool {
+        guard authenticated else { return false }
         let generation = accountGeneration
         let request = UUID()
         alertPreferenceRevision = request
@@ -298,7 +264,7 @@ final class RoundTimerController {
     }
 
     func start() {
-        guard !isActive else { return }
+        guard authenticated, !isActive else { return }
         begin(plan)
     }
 
@@ -356,12 +322,6 @@ final class RoundTimerController {
         openRequestID = nil
         feedback.stop()
         warnedTransitionID = nil
-        if !canSavePresets {
-            accountGeneration = UUID()
-            lockScreenAlertsIssue = nil
-            owner = RoundTimerStorage.guestKey
-            (plan, customPresets, selectedPresetID, preferences) = storage.configuration(for: owner)
-        }
         announceWorkOnResume = false
         apply(nil, at: logicalNow)
     }
@@ -406,7 +366,7 @@ final class RoundTimerController {
     }
 
     private func saveSession(at now: Date) {
-        guard quarantinedRun == nil else { return }
+        guard authenticated else { return }
         // iOS supplies a monotonic clock while this process survives. Cold restoration
         // estimates elapsed time from the last wall-clock checkpoint.
         var persisted = session

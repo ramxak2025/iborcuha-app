@@ -15,29 +15,41 @@
                         <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="BrandLockup" translatesAutoresizingMaskIntoConstraints="NO" id="launch-signature">
-                                <rect key="frame" x="10" y="71" width="227.94" height="69.04"/>
+                            <view clipsSubviews="YES" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="launch-poster">
+                                <rect key="frame" x="20" y="67" width="353" height="138"/>
+                                <subviews>
+                                    <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="AuthLaunchLockup" translatesAutoresizingMaskIntoConstraints="NO" id="launch-signature">
+                                        <rect key="frame" x="7" y="9" width="218.86" height="66.28"/>
+                                        <constraints>
+                                            <constraint firstAttribute="width" relation="lessThanOrEqual" constant="224" id="signature-maximum"/>
+                                            <constraint firstAttribute="height" secondItem="launch-signature" secondAttribute="width" multiplier="328:1083.099616" id="signature-aspect"/>
+                                        </constraints>
+                                    </imageView>
+                                    <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="AuthLaunchRibbon" translatesAutoresizingMaskIntoConstraints="NO" id="launch-ribbon">
+                                        <rect key="frame" x="269" y="55" width="261.22" height="139.94"/>
+                                        <constraints>
+                                            <constraint firstAttribute="height" secondItem="launch-ribbon" secondAttribute="width" multiplier="240:448" id="ribbon-aspect"/>
+                                        </constraints>
+                                    </imageView>
+                                </subviews>
+                                <color key="backgroundColor" name="AuthMasthead"/>
                                 <constraints>
-                                    <constraint firstAttribute="width" relation="lessThanOrEqual" constant="232" id="signature-maximum"/>
-                                    <constraint firstAttribute="height" secondItem="launch-signature" secondAttribute="width" multiplier="328:1083.099616" id="signature-aspect"/>
+                                    <constraint firstAttribute="height" constant="138" id="poster-height"/>
+                                    <constraint firstItem="launch-signature" firstAttribute="leading" secondItem="launch-poster" secondAttribute="leading" constant="7" id="signature-leading"/>
+                                    <constraint firstItem="launch-signature" firstAttribute="top" secondItem="launch-poster" secondAttribute="top" constant="9" id="signature-top"/>
+                                    <constraint firstItem="launch-signature" firstAttribute="width" secondItem="launch-poster" secondAttribute="width" multiplier="0.62" priority="999" id="signature-width"/>
+                                    <constraint firstItem="launch-ribbon" firstAttribute="leading" secondItem="launch-poster" secondAttribute="trailing" constant="-84" id="ribbon-leading"/>
+                                    <constraint firstItem="launch-ribbon" firstAttribute="top" secondItem="launch-poster" secondAttribute="top" constant="55" id="ribbon-top"/>
+                                    <constraint firstItem="launch-ribbon" firstAttribute="width" secondItem="launch-poster" secondAttribute="width" multiplier="0.74" id="ribbon-width"/>
                                 </constraints>
-                            </imageView>
-                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="BrandRibbon" translatesAutoresizingMaskIntoConstraints="NO" id="launch-ribbon">
-                                <rect key="frame" x="277" y="77" width="204" height="109.2857"/>
-                                <constraints>
-                                    <constraint firstAttribute="width" constant="204" id="ribbon-width"/>
-                                    <constraint firstAttribute="height" secondItem="launch-ribbon" secondAttribute="width" multiplier="240:448" id="ribbon-aspect"/>
-                                </constraints>
-                            </imageView>
+                            </view>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="launch-safe"/>
                         <color key="backgroundColor" name="LaunchCanvas"/>
                         <constraints>
-                            <constraint firstItem="launch-signature" firstAttribute="leading" secondItem="launch-root" secondAttribute="leading" constant="10" id="signature-leading"/>
-                            <constraint firstItem="launch-signature" firstAttribute="top" secondItem="launch-safe" secondAttribute="top" constant="12" id="signature-top"/>
-                            <constraint firstItem="launch-signature" firstAttribute="width" secondItem="launch-root" secondAttribute="width" multiplier="0.58" priority="999" id="signature-fluid-width"/>
-                            <constraint firstItem="launch-ribbon" firstAttribute="leading" secondItem="launch-root" secondAttribute="trailing" constant="-116" id="ribbon-leading"/>
-                            <constraint firstItem="launch-ribbon" firstAttribute="top" secondItem="launch-safe" secondAttribute="top" constant="18" id="ribbon-top"/>
+                            <constraint firstItem="launch-poster" firstAttribute="leading" secondItem="launch-safe" secondAttribute="leading" constant="20" id="poster-leading"/>
+                            <constraint firstItem="launch-safe" firstAttribute="trailing" secondItem="launch-poster" secondAttribute="trailing" constant="20" id="poster-trailing"/>
+                            <constraint firstItem="launch-poster" firstAttribute="top" secondItem="launch-safe" secondAttribute="top" constant="8" id="poster-top"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -46,8 +58,11 @@
         </scene>
     </scenes>
     <resources>
-        <image name="BrandLockup" width="1083.099616" height="328"/>
-        <image name="BrandRibbon" width="448" height="240"/>
+        <image name="AuthLaunchLockup" width="1083.099616" height="328"/>
+        <image name="AuthLaunchRibbon" width="448" height="240"/>
+        <namedColor name="AuthMasthead">
+            <color red="0.1019607843" green="0.0941176471" blue="0.1254901961" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
         <namedColor name="LaunchCanvas">
             <color red="0.9843137255" green="0.9372549020" blue="0.8823529412" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>

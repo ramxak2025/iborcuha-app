@@ -14,6 +14,8 @@ Swift 6 strict concurrency, Observation for main-actor screen/session state, Fou
 
 Root app entry uses `AppModel` (UI owned) + `BorcuhaClient` (Core owned). Core public API contract must be published before UI coding depends on it. Core target builds and tests independently on macOS, with iOS minimum 18.
 
+The root presents the email/password form while the account is unconfirmed. Restoring a saved session runs in the background. Editing the form, switching to registration or recovery, or opening an account-action link gives that action priority over an outstanding restore. A successful sign-in selects the account’s role and opens Home. The round timer’s presentation belongs to the authenticated navigation tree and is scoped to the current account.
+
 The athlete’s activity controller reads `stepCount` and `distanceWalkingRunning` through HealthKit after an explicit opt-in. The per-account preference uses a device-only Keychain item. Daily totals live in memory while the activity is visible. Calendar-day boundaries use the current time zone, and either metric can be missing independently. Changing roles or accounts drops the previous controller. [Apple HealthKit authorization](https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data)
 
 The technique catalog indexes the material records returned for the signed-in role. Its category paths are readable strings in the existing `category` field. Known older labels map to the corresponding branch, and custom labels remain available. The API continues to enforce group membership and coaching relationships before the client receives any records.
