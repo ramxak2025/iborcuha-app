@@ -51,13 +51,14 @@ struct ClientTests {
         let registrationStore = MemoryTokenStore()
         let tokens = MemoryTokenStore()
         let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: tokens, registrationStore: registrationStore)
-        let first = try await client.register(email: "Athlete@Example.com", password: "password01", name: "Атлет")
+        let first = try await client.register(email: "Athlete@Example.com", password: "password01", name: "Атлет", isCoach: false)
         #expect(first.registrationAttempt == "attempt-1")
         #expect(tokens.read() == nil)
         let relaunched = BorcuhaClient(baseURL: url, transport: transport, tokenStore: tokens, registrationStore: registrationStore)
         let pending = try await relaunched.pendingRegistration()
         #expect(pending == PendingRegistration(email: "athlete@example.com", registrationAttempt: "attempt-1"))
-        let second = try await relaunched.register(email: "coach@example.com", password: "password02", name: "Тренер")
+        let second = try await relaunched.register(email: "coach@example.com", password: "password02", name: "Тренер", isCoach: true)
+        #expect(await transport.registrationRoles == [false, true])
         let replaced = try await relaunched.pendingRegistration()
         #expect(replaced == PendingRegistration(email: "coach@example.com", registrationAttempt: "attempt-2"))
         try await relaunched.resendVerification(email: second.email, registrationAttempt: second.registrationAttempt)
@@ -74,8 +75,10 @@ struct ClientTests {
         let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
         let tokens = MemoryTokenStore()
         let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: tokens, registrationStore: MemoryTokenStore())
-        _ = try await client.register(email: "coach@example.com", password: "password02", name: "Тренер")
-        _ = try await client.login(email: "athlete@example.com", password: "password01")
+        _ = try await client.register(email: "coach@example.com", password: "password02", name: "Тренер", isCoach: true)
+        let athlete = try await client.login(email: "athlete@example.com", password: "password01")
+        #expect(!athlete.isCoach)
+        #expect(athlete.preferredRole == .athlete)
         try await client.verify(token: "athlete@example.com")
         let unrelated = try await client.pendingRegistration()
         #expect(unrelated?.email == "coach@example.com")
@@ -87,8 +90,10 @@ struct ClientTests {
             ["token": "athlete@example.com", "registrationAttempt": "attempt-1"],
             ["token": "COACH@example.com", "registrationAttempt": "attempt-1"],
         ])
-        _ = try await client.register(email: "coach@example.com", password: "password02", name: "Тренер")
-        _ = try await client.login(email: "coach@example.com", password: "password02")
+        _ = try await client.register(email: "coach@example.com", password: "password02", name: "Тренер", isCoach: true)
+        let coach = try await client.login(email: "coach@example.com", password: "password02")
+        #expect(coach.isCoach)
+        #expect(coach.preferredRole == .coach)
         let afterLogin = try await client.pendingRegistration()
         #expect(afterLogin == nil)
         #expect(tokens.read() == "refresh-3")
@@ -106,7 +111,7 @@ struct ClientTests {
             try await client.verify(token: "proof-required")
         }
         try await client.verify(token: "athlete@example.com", password: "example password ")
-        _ = try await client.register(email: "coach@example.com", password: "password01", name: "Тренер")
+        _ = try await client.register(email: "coach@example.com", password: "password01", name: "Тренер", isCoach: true)
         await #expect(throws: BorcuhaError.server(
             status: 403, code: "VERIFICATION_ATTEMPT_MISMATCH", message: "Введите пароль регистрации."
         )) {
@@ -428,9 +433,9 @@ private actor MockTransport: BorcuhaTransport {
     private(set) var refreshCount = 0
     private(set) var revokedToken: String?
     private(set) var paymentKeys: [String?] = []
+    private(set) var registrationRoles: [Bool] = []
     private(set) var resendBodies: [[String: String]] = []
     private(set) var verifyBodies: [[String: String]] = []
-    private var registrationCount = 0
 
     init(staleRequests: Int, rejectRefresh: Bool, rejectLogin: Bool, holdRefresh: Bool,
          offlineRefresh: Bool = false, holdLogin: Bool = false) {
@@ -468,11 +473,12 @@ private actor MockTransport: BorcuhaTransport {
         let url = try #require(request.url)
         switch url.path {
         case "/api/v1/auth/register":
-            struct Input: Decodable { let email: String }
+            struct Input: Decodable { let email: String; let isCoach: Bool }
             let body = try #require(request.httpBody)
-            let email = try JSONDecoder().decode(Input.self, from: body).email.lowercased()
-            registrationCount += 1
-            let result = Registration(verificationRequired: true, email: email, registrationAttempt: "attempt-\(registrationCount)")
+            let input = try JSONDecoder().decode(Input.self, from: body)
+            registrationRoles.append(input.isCoach)
+            let result = Registration(verificationRequired: true, email: input.email.lowercased(),
+                                      registrationAttempt: "attempt-\(registrationRoles.count)")
             let data = try JSONEncoder().encode(result)
             return try response(url, body: String(decoding: data, as: UTF8.self))
         case "/api/v1/auth/resend-verification":
@@ -507,8 +513,7 @@ private actor MockTransport: BorcuhaTransport {
             let body = try #require(request.httpBody)
             let email = try JSONDecoder().decode([String: String].self, from: body)["email"]
             if email == "coach@example.com" {
-                let coach = session(3).replacingOccurrences(of: "athlete@example.com", with: "coach@example.com")
-                return try response(url, body: coach)
+                return try response(url, body: session(3, role: .coach))
             }
             return try response(url, body: session(1))
         case "/api/v1/auth/refresh":
@@ -544,23 +549,26 @@ private actor MockTransport: BorcuhaTransport {
                  "amountMinor":1200,"currency":"RUB","paidAt":"2026-12-06T12:00:00Z","note":""}
                 """)
             }
-            return try response(url, body: account)
+            return try response(url, body: account(.athlete))
         default:
             Issue.record("Unexpected request: \(request)")
             throw URLError(.badURL)
         }
     }
 
-    private var account: String {
-        """
-        {"id":"athlete","email":"athlete@example.com","name":"Атлет","isCoach":false,"isSuperadmin":false,
-         "preferredRole":"athlete","createdAt":"2026-12-05T00:00:00.000Z"}
+    private func account(_ role: Role) -> String {
+        let id = role.rawValue
+        let isCoach = role == .coach
+        let name = isCoach ? "Тренер" : "Атлет"
+        return """
+        {"id":"\(id)","email":"\(id)@example.com","name":"\(name)","isCoach":\(isCoach),"isSuperadmin":false,
+         "preferredRole":"\(id)","createdAt":"2026-12-05T00:00:00.000Z"}
         """
     }
 
-    private func session(_ generation: Int) -> String {
+    private func session(_ generation: Int, role: Role = .athlete) -> String {
         """
-        {"accessToken":"access-\(generation)","refreshToken":"refresh-\(generation)","user":\(account)}
+        {"accessToken":"access-\(generation)","refreshToken":"refresh-\(generation)","user":\(account(role))}
         """
     }
 

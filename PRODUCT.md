@@ -16,7 +16,7 @@ Athletes and martial-arts coaches. One account may be both. Athletes are indepen
 
 ## Capabilities and Constraints
 
-- Email/password registration and login; email verification via a link grants access automatically. Phone is optional in the profile. No admin approval for ordinary accounts.
+- Registration starts with a choice of athlete or coach, followed by name, email and password. Users can change their choice while filling out the form. Email verification via a link activates the selected role. Sign-in uses email and password. Phone is optional in the profile.
 - Athlete tabs: Главная, Расписание, Турниры, Материалы, Прогресс.
 - Coach tabs: Главная, Команда, Турниры, Финансы, Материалы.
 - Profile and role switching are accessible through the Home avatar, never a sixth tab.

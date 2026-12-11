@@ -1,52 +1,57 @@
 import SwiftUI
 
-enum AuthenticationMotion {
-    static let entrance = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.28)
-    static let feedback = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.16)
-}
-
-/// The storyboard and sign-in use the same inset and the same two brand masters.
-/// Only the separately cropped upper ribbon moves when the live form appears.
-struct MatoriLaunchMasthead: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
+/// The storyboard uses the same center crop, reverse master, shades and seam.
+struct MatoriOpeningView: View {
     let width: CGFloat
-    let entered: Bool
+    let height: CGFloat
+    let statusInset: CGFloat
+    let showsDescription: Bool
+    let playbackAllowed: Bool
 
     var body: some View {
-        let logoWidth = min(224, width * 0.62)
-        let ribbonWidth = width * 0.74
-        let travel: CGFloat = entered || reduceMotion ? 0 : 32
-        VStack(alignment: .leading, spacing: 4) {
-            Image("BrandLockup")
-                .resizable().renderingMode(.original).scaledToFit()
-                .frame(width: logoWidth, height: logoWidth * 328 / 1083.099616)
-                .padding(.leading, 20 - logoWidth * 64 / 1083.099616)
-                .accessibilityLabel("Matori")
-            Text("Сервис для управления клубом и тренировками")
-                .font(.custom("GolosText-Regular", size: 15, relativeTo: .subheadline))
-                .foregroundStyle(TrainingStyle.ivory)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 20)
-                .padding(.trailing, typeSize.isAccessibilitySize ? 20 : width * 0.36)
-        }
-        .padding(.top, 5)
-        .padding(.bottom, 19)
-        .frame(width: width, alignment: .leading)
-        .frame(minHeight: 138, alignment: .center)
-        .overlay(alignment: .topTrailing) {
-            if !typeSize.isAccessibilitySize {
-                Image("BrandRibbon")
-                    .resizable().renderingMode(.original).scaledToFit()
-                    .frame(width: ribbonWidth, height: ribbonWidth * 240 / 448)
-                    .offset(x: ribbonWidth - 116 + travel, y: 23 + travel)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+        let signatureWidth = min(244, width * 0.60)
+        let inkInset = signatureWidth * 64 / 1083.099616
+        ZStack(alignment: .bottomLeading) {
+            AuthFilmSurface(playbackAllowed: playbackAllowed)
+                .frame(width: width, height: height)
+                .accessibilityHidden(true)
+            Image("AuthFilmStatusShade")
+                .resizable()
+                .frame(width: width, height: statusInset + 28)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .accessibilityHidden(true)
+            Image("AuthFilmCaptionShade")
+                .resizable()
+                .frame(width: width, height: min(height, 180))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 0) {
+                Image("AuthLaunchLockup")
+                    .resizable()
+                    .renderingMode(.original)
+                    .scaledToFit()
+                    .frame(width: signatureWidth, height: signatureWidth * 328 / 1083.099616)
+                    .padding(.leading, 24 - inkInset)
+                if showsDescription {
+                    Text("Сервис для управления\nклубом и тренировками")
+                        .font(.custom("GolosText-Regular", size: 14, relativeTo: .subheadline))
+                        .foregroundStyle(TrainingStyle.ivory)
+                        .padding(.leading, 24)
+                        .padding(.top, -2)
+                }
             }
+            .padding(.bottom, showsDescription ? 28 : 12)
+
+            Image("AuthFilmSeam")
+                .resizable()
+                .frame(width: 80, height: 16)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityHidden(true)
         }
-        .environment(\.colorScheme, .dark)
-        .background(Color("AuthMasthead"))
+        .frame(width: width, height: height, alignment: .bottomLeading)
+        .background(TrainingStyle.graphite)
         .clipped()
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(showsDescription ? "Matori. Сервис для управления клубом и тренировками" : "Matori")
     }
 }
