@@ -2,17 +2,25 @@ import BorcuhaCore
 import SwiftUI
 
 struct AuthenticationScreen: View {
-    private enum Stage { case login, roles, register, verify, forgot, resetSent }
-    private enum Field { case name, email, password }
+    private enum Stage: Hashable { case login, register, verify, forgot, resetSent }
+    private enum Field: Hashable { case role, name, email, password }
+    private struct InputFocus: Hashable {
+        let stage: Stage
+        let field: Field
+    }
+    private enum ReadingFocus: Hashable { case heading(Stage), role }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
-    @FocusState private var focus: Field?
-    @AccessibilityFocusState private var headingFocused: Bool
-    @State private var stage: Stage = .login
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focus: InputFocus?
+    @AccessibilityFocusState private var readingFocus: ReadingFocus?
+    @State private var path: [Stage] = []
     @State private var email = ""
     @State private var password = ""
+    @State private var passwordVisible = false
     @State private var name = ""
     @State private var selectedRole: Role?
     @State private var status: String?
@@ -23,38 +31,26 @@ struct AuthenticationScreen: View {
     @State private var invalidField: Field?
     @State private var requestID = UUID()
 
+    private var stage: Stage { path.last ?? .login }
+
     var body: some View {
-        NavigationStack {
-            GeometryReader { viewport in
-                let height = filmHeight(in: viewport)
-                let top = viewport.safeAreaInsets.top
-                ScrollViewReader { reader in
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            Color.clear.frame(height: 0).id("auth.top")
-                            MatoriOpeningView(width: viewport.size.width, height: height, statusInset: top,
-                                              showsDescription: stage == .login,
-                                              playbackAllowed: height > 0 && stage == .login && model.authLink == nil)
-                                .accessibilityHidden(height == 0)
-                            if height == 0 { Color.clear.frame(height: top) }
-                            form(hasFilm: height > 0)
-                                .padding(.horizontal, 24)
-                                .padding(.bottom, 16)
-                                .frame(maxWidth: 500)
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollDismissesKeyboard(.interactively)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .onChange(of: stage) { _, _ in reader.scrollTo("auth.top", anchor: .top) }
+        NavigationStack(path: Binding(get: { path }, set: { newPath in
+            if newPath.isEmpty && !path.isEmpty { change(to: .login) }
+            else { path = newPath }
+        })) {
+            loginPage
+                .navigationTitle("Вход")
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: Stage.self) { screen in
+                    detailPage(screen)
+                        .navigationTitle("")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .navigationBarBackButtonHidden(action.busy)
+                        .toolbarBackground(Color("LaunchCanvas"), for: .navigationBar)
+                        .toolbar { brandToolbar }
                 }
-            }
-            .foregroundStyle(TrainingStyle.posterInk)
-            .background(Color("LaunchCanvas").ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
         }
+        .foregroundStyle(TrainingStyle.posterInk)
         .task {
             do {
                 let saved = try await model.pendingRegistration()
@@ -66,6 +62,9 @@ struct AuthenticationScreen: View {
             }
         }
         .onChange(of: focus) { _, field in if field != nil { beginInteraction() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { passwordVisible = false }
+        }
         .onChange(of: action.error) { _, message in announce(message) }
         .onChange(of: status) { _, message in announce(message) }
         .onChange(of: model.authLink) { _, link in
@@ -73,6 +72,7 @@ struct AuthenticationScreen: View {
                 requestID = UUID()
                 action = ActionState()
                 focus = nil
+                passwordVisible = false
             }
         }
         .sheet(item: Binding(get: { model.authLink }, set: { model.authLink = $0 })) { link in
@@ -87,192 +87,274 @@ struct AuthenticationScreen: View {
         }
     }
 
-    private func filmHeight(in viewport: GeometryProxy) -> CGFloat {
-        guard focus == nil, !typeSize.isAccessibilitySize, viewport.size.height >= 485 else { return 0 }
-        let fraction: CGFloat
-        switch stage {
-        case .login: fraction = typeSize >= .xxLarge ? 0.30 : 0.50
-        case .roles: fraction = typeSize >= .xxLarge ? 0.20 : 0.30
-        default: return 0
+    @ToolbarContentBuilder private var brandToolbar: some ToolbarContent {
+        let mark = ToolbarItem(placement: .topBarTrailing) { BrandLogo(size: 48) }
+        if #available(iOS 26.0, *) {
+            mark.sharedBackgroundVisibility(.hidden)
+        } else {
+            mark
         }
-        return viewport.safeAreaInsets.top + floor(viewport.size.height * fraction)
     }
 
-    private func form(hasFilm: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if stage != .login { navigationLine(showsMark: !hasFilm) }
-            heading
-                .padding(.top, stage == .login ? (hasFilm ? 23 : 8) : 11)
-                .padding(.bottom, 12)
-            notices
-            switch stage {
-            case .roles:
-                AuthRoleChoices { role in
-                    selectedRole = role
-                    change(to: .register)
+    private var loginPage: some View {
+        GeometryReader { area in
+            let top = area.safeAreaInsets.top
+            let available = area.size.height
+            let hasRoom = focus?.stage != .login && available >= 480 && !typeSize.isAccessibilitySize
+            let reserved: CGFloat = typeSize >= .xxLarge ? 575 : 465
+            let visible = hasRoom ? max(0, min(available * 0.34, available - reserved)) : 0
+            let curve: CGFloat = visible > 0 ? 30 : 0
+            let shape = UnevenRoundedRectangle(topLeadingRadius: curve, topTrailingRadius: curve)
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: top + visible).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .center, spacing: 8) {
+                            heading("Вход в аккаунт", screen: .login)
+                            if visible == 0 && !typeSize.isAccessibilitySize {
+                                Spacer(minLength: 0)
+                                BrandLogo(size: 47)
+                            }
+                        }
+                        notices
+                        inputs(on: .login)
+                            .padding(.top, 21)
+                        Button("Забыли пароль?") { change(to: .forgot) }
+                            .buttonStyle(AuthTextActionStyle())
+                            .disabled(action.busy)
+                            .accessibilityIdentifier("auth.forgot")
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        errorMessage
+                        Spacer(minLength: 21)
+                        AuthPrimaryAction(title: "Войти", busy: stage == .login && action.busy,
+                                          workingTitle: "Входим…", action: submitFromForm)
+                        Button("Создать аккаунт") { change(to: .register) }
+                            .buttonStyle(AuthSecondaryButtonStyle())
+                            .disabled(action.busy)
+                            .accessibilityIdentifier("auth.register")
+                            .padding(.top, 10)
+                        resumeRegistration
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, visible > 0 ? 27 : 10)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: 520, minHeight: max(0, available - visible), alignment: .topLeading)
+                    .frame(maxWidth: .infinity)
+                    .background(Color("LaunchCanvas"), in: shape)
                 }
-                .padding(.top, 4)
-            case .login, .register, .forgot:
-                if stage == .register, let selectedRole { roleControl(selectedRole) }
-                if stage == .forgot {
-                    Text("Введите почту от аккаунта Matori. Пришлём ссылку для смены пароля.")
-                        .font(.body)
-                        .foregroundStyle(TrainingStyle.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.bottom, 20)
-                }
-                inputs
-                errorMessage
-                AuthPrimaryAction(title: primaryTitle, busy: action.busy, workingTitle: workingTitle,
-                                  action: submitFromForm)
-                    .padding(.top, 22)
-                if stage == .login { resumeRegistration }
-                if stage == .register, let url = model.url(for: .privacy) {
-                    Link(ServicePage.privacy.title, destination: url)
-                        .buttonStyle(AuthTextActionStyle())
-                        .padding(.top, 5)
-                }
-            case .verify, .resetSent:
-                confirmation
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var heading: some View {
-        let arrangement = typeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        return arrangement {
-            Text(title)
-                .font(TrainingStyle.display(size: stage == .login ? 49 : 38, relativeTo: .largeTitle))
-                .tracking(stage == .login ? -1.6 : -1.1)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityFocused($headingFocused)
-                .accessibilityIdentifier("auth.heading")
-            if stage == .login {
-                if typeSize < .xxLarge { Spacer(minLength: 0) }
-                Button("Создать аккаунт") { change(to: .roles) }
-                    .buttonStyle(AuthTextActionStyle())
-                    .disabled(action.busy)
-                    .accessibilityIdentifier("auth.register")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func navigationLine(showsMark: Bool) -> some View {
-        HStack {
-            Button { change(to: .login) } label: {
-                HStack(spacing: 8) {
-                    AuthArrow(backward: true)
-                    Text("Ко входу")
+                .background(alignment: .top) {
+                    if visible > 0 {
+                        MatoriOpeningView(width: area.size.width, height: top + visible + curve,
+                                          statusInset: top, playbackAllowed: stage == .login && model.authLink == nil)
+                    }
                 }
             }
-            .buttonStyle(AuthTextActionStyle())
-            .disabled(action.busy)
-            .accessibilityLabel("Вернуться ко входу")
-            .accessibilityIdentifier("auth.back")
-            Spacer()
-            if showsMark { BrandLogo(size: 53) }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            .ignoresSafeArea(.container, edges: .top)
         }
-        .padding(.top, showsMark ? 8 : 5)
+        .background(Color("LaunchCanvas").ignoresSafeArea())
+        .onAppear { readingFocus = .heading(.login) }
     }
 
-    private func roleControl(_ role: Role) -> some View {
-        Menu {
-            Picker("Роль", selection: Binding(get: { selectedRole ?? role }, set: { choice in
+    private func detailPage(_ screen: Stage) -> some View {
+        GeometryReader { area in
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        heading(title(for: screen), screen: screen)
+                        notices
+                        switch screen {
+                        case .register:
+                            roleControl(narrow: area.size.width < 350)
+                                .padding(.top, 20)
+                                .id(Field.role)
+                            inputs(on: screen)
+                                .padding(.top, 18)
+                            errorMessage
+                            Text("Пришлём на вашу почту ссылку для подтверждения.")
+                                .font(.subheadline)
+                                .foregroundStyle(TrainingStyle.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 18)
+                            AuthPrimaryAction(title: "Создать аккаунт", busy: action.busy,
+                                              workingTitle: "Создаём аккаунт…", action: submitFromForm)
+                                .padding(.top, 13)
+                            if let url = model.url(for: .privacy) {
+                                Link(ServicePage.privacy.title, destination: url)
+                                    .buttonStyle(AuthTextActionStyle())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, 3)
+                            }
+                        case .forgot:
+                            Text("Введите почту от аккаунта Matori. Пришлём ссылку для смены пароля.")
+                                .font(.body)
+                                .foregroundStyle(TrainingStyle.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.vertical, 19)
+                            inputs(on: screen)
+                            errorMessage
+                            AuthPrimaryAction(title: "Получить ссылку", busy: action.busy,
+                                              workingTitle: "Отправляем…", action: submitFromForm)
+                                .padding(.top, 24)
+                        case .verify, .resetSent:
+                            confirmation(on: screen)
+                        case .login: EmptyView()
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 10)
+                    .padding(.bottom, 18)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: invalidField) { _, field in
+                    if field == .role && screen == .register { reader.scrollTo(Field.role, anchor: .top) }
+                }
+            }
+        }
+        .background(Color("LaunchCanvas").ignoresSafeArea())
+        .onAppear { readingFocus = .heading(screen) }
+    }
+
+    private func heading(_ title: String, screen: Stage) -> some View {
+        Text(title)
+            .font(TrainingStyle.display(size: 32, relativeTo: .title))
+            .tracking(-0.75)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($readingFocus, equals: .heading(screen))
+            .accessibilityIdentifier("auth.heading")
+    }
+
+    private func title(for screen: Stage) -> String {
+        switch screen {
+        case .register: "Регистрация"
+        case .verify, .resetSent: "Проверьте почту"
+        case .forgot: "Восстановить пароль"
+        case .login: "Вход в аккаунт"
+        }
+    }
+
+    private func roleControl(narrow: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Ваша роль")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityFocused($readingFocus, equals: .role)
+            AuthRoleChoices(selection: selectedRole, narrow: narrow) { role in
                 beginInteraction()
-                selectedRole = choice
-            })) {
-                ForEach(Role.allCases, id: \.self) { choice in
-                    Text(choice.registrationTitle)
-                        .accessibilityIdentifier("auth.editRole.\(choice.rawValue)")
-                        .tag(choice)
-                }
+                selectedRole = role
+                if invalidField == .role { invalidField = nil }
+                action.error = nil
             }
-            .pickerStyle(.inline)
-        } label: {
-            HStack(spacing: 12) {
-                Text(role.registrationTitle)
-                    .font(TrainingStyle.display(size: 18, relativeTo: .headline))
-                    .foregroundStyle(TrainingStyle.posterInk)
-                Spacer(minLength: 4)
-                Text("Изменить роль")
+            .disabled(action.busy)
+            if invalidField == .role {
+                AuthFieldError(message: validationMessage(for: .role), color: errorColor)
             }
         }
-        .buttonStyle(AuthTextActionStyle())
-        .disabled(action.busy)
-        .accessibilityLabel("Изменить роль")
-        .accessibilityValue(role.registrationTitle)
-        .accessibilityIdentifier("auth.changeRole")
-        .padding(.bottom, 10)
     }
 
-    @ViewBuilder private var inputs: some View {
-        VStack(spacing: 0) {
-            AuthRule()
-            if stage == .register {
-                input(.name, label: "Имя") {
+    @ViewBuilder private func inputs(on screen: Stage) -> some View {
+        VStack(spacing: screen == .login ? 14 : 12) {
+            if screen == .register {
+                input(.name, label: "Имя", on: screen) {
                     TextField("Имя", text: binding($name, field: .name), prompt: prompt("Ваше имя"))
                         .textContentType(.name)
                         .textInputAutocapitalization(.words)
                         .submitLabel(.next)
-                        .onSubmit { focus = .email }
+                        .onSubmit { focus = InputFocus(stage: screen, field: .email) }
                 }
             }
-            input(.email, label: "Почта") {
+            input(.email, label: "Электронная почта", on: screen) {
                 TextField("Электронная почта", text: binding($email, field: .email), prompt: prompt("name@example.com"))
-                    .textContentType(stage == .login ? .username : .emailAddress)
+                    .textContentType(screen == .login ? .username : .emailAddress)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .submitLabel(stage == .forgot ? .go : .next)
+                    .submitLabel(screen == .forgot ? .go : .next)
                     .onSubmit {
-                        if stage == .forgot { submitFromForm() }
-                        else { focus = .password }
+                        if screen == .forgot { submitFromForm() }
+                        else { focus = InputFocus(stage: screen, field: .password) }
                     }
             }
-            if stage != .forgot {
-                input(.password, label: "Пароль", recovery: stage == .login ? { change(to: .forgot) } : nil) {
-                    SecureField("Пароль", text: binding($password, field: .password),
-                                prompt: prompt(stage == .register ? "От 10 символов" : "Введите пароль"))
-                        .textContentType(stage == .register ? .newPassword : .password)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.go)
-                        .onSubmit(submitFromForm)
+            if screen != .forgot {
+                input(.password, label: "Пароль", hint: screen == .register ? "от 10 символов" : nil, on: screen) {
+                    let placeholder = prompt(screen == .register ? "Придумайте пароль" : "Введите пароль")
+                    Group {
+                        if passwordVisible {
+                            TextField("Пароль", text: binding($password, field: .password), prompt: placeholder)
+                        } else {
+                            SecureField("Пароль", text: binding($password, field: .password), prompt: placeholder)
+                        }
+                    }
+                    .textContentType(screen == .register ? .newPassword : .password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit(submitFromForm)
                 }
             }
         }
         .disabled(action.busy)
     }
 
-    private func input<Control: View>(_ field: Field, label: String, recovery: (() -> Void)? = nil,
+    private func input<Control: View>(_ field: Field, label: String, hint: String? = nil, on screen: Stage,
                                       @ViewBuilder control: () -> Control) -> some View {
-        AuthInputLine(label: label, focused: focus == field,
-                      error: invalidField == field ? validationMessage(for: field) : nil,
-                      errorColor: errorColor, recovery: recovery, activate: { focus = field }) {
-            control()
-                .focused($focus, equals: field)
-                .accessibilityLabel(field == .email ? "Электронная почта" : label)
-                .accessibilityIdentifier("auth.\(field)")
+        let target = InputFocus(stage: screen, field: field)
+        let error = stage == screen && invalidField == field ? validationMessage(for: field) : nil
+        return AuthInput(label: label, hint: hint, focused: focus == target, error: error, errorColor: errorColor) {
+            HStack(spacing: 0) {
+                control()
+                    .padding(.leading, 14)
+                    .padding(.trailing, field == .password ? 0 : 14)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .focused($focus, equals: target)
+                    .accessibilityLabel(label)
+                    .accessibilityHint([hint, error].compactMap { $0 }.joined(separator: ". "))
+                    .accessibilityIdentifier("auth.\(field)")
+                if field == .password {
+                    Button {
+                        beginInteraction()
+                        let wasEditing = focus == target
+                        passwordVisible.toggle()
+                        if wasEditing {
+                            Task { @MainActor in
+                                guard stage == screen, model.authLink == nil else { return }
+                                focus = target
+                            }
+                        }
+                    } label: {
+                        Image(systemName: passwordVisible ? "eye.slash" : "eye")
+                            .font(.body)
+                            .foregroundStyle(TrainingStyle.secondaryText)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(passwordVisible ? "Скрыть пароль" : "Показать пароль")
+                    .accessibilityIdentifier("auth.showPassword")
+                }
+            }
         }
     }
 
     private func prompt(_ string: String) -> Text { Text(verbatim: string).foregroundColor(TrainingStyle.secondaryText) }
 
     @ViewBuilder private var notices: some View {
-        if let message = status ?? model.authNotice { messageText(message).padding(.bottom, 12) }
+        if let message = status ?? model.authNotice { messageText(message).padding(.top, 12) }
         if let error = model.restoreError {
-            messageText(error).padding(.bottom, 6)
+            messageText(error).padding(.top, 12)
             if model.client != nil {
                 Button("Повторить восстановление входа") { Task { await model.restore() } }
                     .buttonStyle(AuthTextActionStyle())
             }
         } else if let reason = pendingLookupError {
-            messageText(reason).padding(.bottom, 12)
+            messageText(reason).padding(.top, 12)
         }
     }
 
@@ -280,7 +362,7 @@ struct AuthenticationScreen: View {
         if let error = action.error {
             messageText(error)
                 .foregroundStyle(errorColor)
-                .padding(.top, 12)
+                .padding(.top, 10)
         }
     }
 
@@ -296,84 +378,60 @@ struct AuthenticationScreen: View {
                 email = pending.email
                 change(to: .verify)
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(spacing: 2) {
                     Text("Продолжить регистрацию")
-                    Text(verbatim: pending.email)
-                        .font(.footnote)
-                        .foregroundStyle(TrainingStyle.secondaryText)
+                    Text(verbatim: pending.email).font(.footnote).foregroundStyle(TrainingStyle.secondaryText)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
             .buttonStyle(AuthTextActionStyle())
+            .frame(maxWidth: .infinity)
             .disabled(action.busy)
-            .padding(.top, 9)
+            .accessibilityIdentifier("auth.resumeRegistration")
+            .padding(.top, 8)
         }
     }
 
-    private var confirmation: some View {
+    private func confirmation(on screen: Stage) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: email)
-                .font(TrainingStyle.display(size: 23, relativeTo: .title2))
+                .font(TrainingStyle.display(size: 22, relativeTo: .title2))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("auth.confirmationEmail")
-            Text(confirmationDetail)
+                .padding(.top, 18)
+            Text(confirmationDetail(on: screen))
                 .font(.body)
                 .foregroundStyle(TrainingStyle.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 12)
             errorMessage
-            AuthPrimaryAction(title: "Перейти ко входу", action: { change(to: .login) })
+            AuthPrimaryAction(title: "Перейти ко входу", identifier: "auth.back", action: { change(to: .login) })
                 .disabled(action.busy)
-                .padding(.top, 27)
-            if stage == .resetSent || matchingAttempt != nil {
+                .padding(.top, 25)
+            if screen == .resetSent || matchingAttempt != nil {
                 Button(action.busy ? "Отправляем…" : "Отправить письмо снова", action: submitFromForm)
                     .buttonStyle(AuthTextActionStyle())
                     .disabled(action.busy)
                     .accessibilityIdentifier("auth.resend")
                     .padding(.top, 6)
             }
-            if stage == .verify {
-                Button("Начать регистрацию заново") { change(to: .roles) }
+            if screen == .verify {
+                Button("Начать регистрацию заново") { change(to: .register) }
                     .buttonStyle(AuthTextActionStyle())
                     .disabled(action.busy)
             }
         }
     }
 
-    private var confirmationDetail: String {
-        if stage == .resetSent {
+    private func confirmationDetail(on screen: Stage) -> String {
+        if screen == .resetSent {
             return "Если на этот адрес зарегистрирован аккаунт, в письме будет ссылка для смены пароля."
         }
         if matchingAttempt == nil {
             return "Если почта уже подтверждена, можно войти. Чтобы получить новую ссылку, начните регистрацию на этом устройстве."
         }
         return "Откройте письмо от Matori и перейдите по ссылке, чтобы подтвердить адрес. Затем войдите с вашим паролем."
-    }
-
-    private var title: String {
-        switch stage {
-        case .login: "Вход"
-        case .roles: "Выберите роль"
-        case .register: "Создать аккаунт"
-        case .verify, .resetSent: "Проверьте почту"
-        case .forgot: "Забыли пароль?"
-        }
-    }
-
-    private var primaryTitle: String {
-        switch stage {
-        case .register: "Зарегистрироваться"
-        case .forgot: "Получить ссылку"
-        default: "Войти"
-        }
-    }
-
-    private var workingTitle: String {
-        switch stage {
-        case .register: "Регистрируем…"
-        case .forgot: "Отправляем…"
-        default: "Входим…"
-        }
     }
 
     private var matchingAttempt: String? {
@@ -383,6 +441,7 @@ struct AuthenticationScreen: View {
 
     private var firstInvalidField: Field? {
         guard stage == .login || stage == .register || stage == .forgot else { return nil }
+        if stage == .register && selectedRole == nil { return .role }
         if stage == .register && name.trimmed.isEmpty { return .name }
         let address = email.trimmed
         let parts = address.split(separator: "@", omittingEmptySubsequences: false)
@@ -395,6 +454,7 @@ struct AuthenticationScreen: View {
 
     private func validationMessage(for field: Field) -> String {
         switch field {
+        case .role: "Выберите роль."
         case .name: "Введите имя."
         case .email: email.trimmed.isEmpty ? "Введите электронную почту." : "Проверьте адрес почты."
         case .password: stage == .register ? "Нужно не меньше 10 символов." : "Введите пароль."
@@ -425,19 +485,17 @@ struct AuthenticationScreen: View {
 
     private func change(to next: Stage, request: UUID = UUID()) {
         beginInteraction()
-        if stage != .roles || next != .register {
-            password = ""
-            name = ""
-            selectedRole = nil
-        }
+        passwordVisible = false
+        password = ""
+        name = ""
+        selectedRole = nil
         requestID = request
         focus = nil
         invalidField = nil
         status = nil
         model.authNotice = nil
         action.error = nil
-        stage = next
-        headingFocused = true
+        withAnimation(reduceMotion ? nil : .default) { path = next == .login ? [] : [next] }
     }
 
     private func submitFromForm() {
@@ -446,12 +504,9 @@ struct AuthenticationScreen: View {
         action.error = nil
         if let field = firstInvalidField {
             invalidField = field
-            focus = field
+            focus = field == .role ? nil : InputFocus(stage: stage, field: field)
+            if field == .role { readingFocus = .role }
             announce(validationMessage(for: field))
-            return
-        }
-        if stage == .register && selectedRole == nil {
-            change(to: .roles)
             return
         }
         guard model.client != nil else { return }
@@ -513,7 +568,6 @@ struct AuthenticationScreen: View {
             guard isCurrent(id) else { return }
             if resending { status = "Запрос отправлен. Проверьте также папку «Спам»." }
             else { change(to: .resetSent, request: id) }
-        case .roles: break
         }
     }
 }

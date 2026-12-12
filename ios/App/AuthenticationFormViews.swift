@@ -1,49 +1,15 @@
 import BorcuhaCore
 import SwiftUI
 
-struct AuthArrow: View {
-    var backward = false
-
-    var body: some View {
-        Canvas { context, size in
-            let mid = size.height / 2
-            let end = size.width - 1
-            var arrow = Path()
-            arrow.move(to: CGPoint(x: 1, y: mid))
-            arrow.addLine(to: CGPoint(x: end, y: mid))
-            arrow.move(to: CGPoint(x: end - mid + 1, y: 1))
-            arrow.addLine(to: CGPoint(x: end, y: mid))
-            arrow.addLine(to: CGPoint(x: end - mid + 1, y: size.height - 1))
-            context.stroke(arrow, with: .foreground, style: StrokeStyle(lineWidth: 1.65, lineCap: .square, lineJoin: .miter))
-        }
-        .frame(width: 23, height: 15)
-        .rotationEffect(.degrees(backward ? 180 : 0))
-        .accessibilityHidden(true)
-    }
-}
-
-struct AuthRule: View {
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.displayScale) private var scale
-    var emphasized = false
-
-    var body: some View {
-        Rectangle()
-            .fill(emphasized ? TrainingStyle.action : TrainingStyle.posterInk.opacity(contrast == .increased ? 0.72 : 0.45))
-            .frame(height: emphasized ? 2 : 1 / scale)
-            .accessibilityHidden(true)
-    }
-}
-
 struct AuthTextActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(.body.weight(.medium))
             .foregroundStyle(isEnabled ? TrainingStyle.action : TrainingStyle.secondaryText)
             .underline(configuration.isPressed)
-            .frame(minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
     }
 }
@@ -57,15 +23,12 @@ struct AuthPrimaryAction: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                if busy { ProgressView().tint(TrainingStyle.secondaryText) }
                 Text(busy ? workingTitle : title)
                     .font(TrainingStyle.display(size: 18, relativeTo: .headline))
-                    .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                if busy { ProgressView().tint(TrainingStyle.onPrimary) }
-                else { AuthArrow() }
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 4)
             .frame(minHeight: 32)
         }
         .buttonStyle(SportPrimaryButtonStyle())
@@ -75,58 +38,75 @@ struct AuthPrimaryAction: View {
     }
 }
 
-struct AuthInputLine<Control: View>: View {
+struct AuthSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(isEnabled ? TrainingStyle.posterInk : TrainingStyle.secondaryText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(TrainingStyle.posterInk.opacity(configuration.isPressed ? 0.1 : 0), in: shape)
+            .overlay { shape.strokeBorder(TrainingStyle.posterInk.opacity(contrast == .increased ? 1 : 0.48)) }
+            .contentShape(shape)
+    }
+}
+
+struct AuthFieldError: View {
+    let message: String
+    let color: Color
+
+    var body: some View {
+        Text(message)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct AuthInput<Control: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .body) private var labelWidth: CGFloat = 66
+
     let label: String
+    let hint: String?
     let focused: Bool
     let error: String?
     let errorColor: Color
-    var recovery: (() -> Void)? = nil
-    let activate: () -> Void
     @ViewBuilder let input: Control
 
-    private var recoveryButton: some View {
-        Button("Забыли?") { recovery?() }
-            .buttonStyle(AuthTextActionStyle())
-            .accessibilityLabel("Забыли пароль?")
-            .accessibilityIdentifier("auth.forgot")
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            let stacked = typeSize >= .xxLarge
-            HStack(alignment: .center, spacing: 12) {
-                let arrangement = stacked
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-                arrangement {
-                    Text(label)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(TrainingStyle.posterInk)
-                        .frame(width: stacked ? nil : labelWidth, alignment: .leading)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let outline = error != nil ? errorColor : (focused ? TrainingStyle.action : TrainingStyle.secondaryText.opacity(contrast == .increased ? 1 : 0.67))
+        VStack(alignment: .leading, spacing: 6) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 7))
+            layout {
+                Text(label)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityHidden(true)
+                if let hint {
+                    Text(hint)
+                        .font(.footnote)
+                        .foregroundStyle(TrainingStyle.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityHidden(true)
-                    input
-                        .font(.body)
-                        .foregroundStyle(TrainingStyle.posterInk)
-                        .textFieldStyle(.plain)
-                        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture().onEnded { _ in activate() })
-                if recovery != nil && !stacked { recoveryButton }
             }
-            .padding(.vertical, stacked ? 8 : 5)
-            if let error {
-                Text(error)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(errorColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 8)
-            }
-            if recovery != nil && stacked { recoveryButton }
-            AuthRule(emphasized: focused)
+            input
+                .font(.body)
+                .textFieldStyle(.plain)
+                .foregroundStyle(TrainingStyle.posterInk)
+                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                .background(Color.white.opacity(scheme == .dark ? 0.055 : 0.84), in: shape)
+                .overlay { shape.strokeBorder(outline, lineWidth: focused || error != nil ? 2 : 1).allowsHitTesting(false) }
+            if let error { AuthFieldError(message: error, color: errorColor) }
         }
     }
 }
@@ -141,42 +121,62 @@ extension Role {
 
     fileprivate var registrationDetail: String {
         switch self {
-        case .athlete: "Мои тренировки и прогресс"
-        case .coach: "Мои группы и расписание"
+        case .athlete: "Тренируюсь"
+        case .coach: "Веду занятия"
         }
     }
 }
 
 struct AuthRoleChoices: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
+    let selection: Role?
+    let narrow: Bool
     let select: (Role) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            AuthRule()
+        let stacked = typeSize >= .xLarge || narrow
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 10))
+        layout {
             ForEach([Role.athlete, .coach], id: \.self) { role in
+                let selected = selection == role
+                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
                 Button { select(role) } label: {
-                    HStack(spacing: 18) {
-                        VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(role.registrationTitle)
-                                .font(TrainingStyle.display(size: 29, relativeTo: .title2))
-                                .tracking(-0.7)
+                                .font(.body.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
                             Text(role.registrationDetail)
-                                .font(.subheadline)
+                                .font(.footnote)
                                 .foregroundStyle(TrainingStyle.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
-                        AuthArrow().foregroundStyle(TrainingStyle.action)
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(selected ? TrainingStyle.action : TrainingStyle.secondaryText)
+                            .accessibilityHidden(true)
                     }
+                    .foregroundStyle(TrainingStyle.posterInk)
                     .multilineTextAlignment(.leading)
-                    .padding(.vertical, 19)
-                    .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 59, alignment: .leading)
+                    .background(TrainingStyle.action.opacity(selected ? 0.10 : 0), in: shape)
+                    .overlay {
+                        shape.strokeBorder(selected ? TrainingStyle.action : TrainingStyle.secondaryText.opacity(contrast == .increased ? 1 : 0.67),
+                                           lineWidth: selected ? 2 : 1)
+                    }
+                    .contentShape(shape)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(role.registrationTitle)
                 .accessibilityHint(role.registrationDetail)
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("auth.role.\(role.rawValue)")
-                AuthRule()
             }
         }
     }

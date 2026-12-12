@@ -16,67 +16,66 @@
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
                             <view clipsSubviews="YES" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="launch-film">
-                                <rect key="frame" x="0" y="0" width="393" height="438.5"/>
+                                <rect key="frame" x="0" y="0" width="393" height="347.1"/>
                                 <subviews>
                                     <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFill" image="AuthFilmPoster" translatesAutoresizingMaskIntoConstraints="NO" id="launch-photo">
-                                        <rect key="frame" x="0" y="0" width="393" height="438.5"/>
+                                        <rect key="frame" x="31.4" y="0" width="448" height="347.1"/>
                                     </imageView>
-                                    <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleToFill" image="AuthFilmStatusShade" translatesAutoresizingMaskIntoConstraints="NO" id="launch-status-shade">
+                                    <imageView userInteractionEnabled="NO" contentMode="scaleToFill" image="AuthFilmCaptionShade" translatesAutoresizingMaskIntoConstraints="NO" id="launch-shade">
+                                        <rect key="frame" x="0" y="0" width="393" height="347.1"/>
+                                    </imageView>
+                                    <imageView userInteractionEnabled="NO" contentMode="scaleToFill" image="AuthFilmStatusShade" translatesAutoresizingMaskIntoConstraints="NO" id="launch-status">
                                         <rect key="frame" x="0" y="0" width="393" height="87"/>
                                     </imageView>
-                                    <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleToFill" image="AuthFilmCaptionShade" translatesAutoresizingMaskIntoConstraints="NO" id="launch-caption-shade">
-                                        <rect key="frame" x="0" y="258.5" width="393" height="180"/>
-                                        <constraints><constraint firstAttribute="height" constant="180" id="caption-shade-height"/></constraints>
-                                    </imageView>
-                                    <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="AuthLaunchLockup" translatesAutoresizingMaskIntoConstraints="NO" id="launch-signature">
-                                        <rect key="frame" x="10" y="307" width="235.8" height="71.4"/>
+                                    <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="AuthLaunchLockup" translatesAutoresizingMaskIntoConstraints="NO" id="launch-wordmark">
+                                        <rect key="frame" x="13.2" y="160.5" width="182" height="55.1"/>
                                         <constraints>
-                                            <constraint firstAttribute="width" relation="lessThanOrEqual" constant="244" id="signature-maximum"/>
-                                            <constraint firstAttribute="height" secondItem="launch-signature" secondAttribute="width" multiplier="328:1083.099616" id="signature-aspect"/>
+                                            <constraint firstAttribute="width" relation="lessThanOrEqual" constant="182" id="wordmark-max"/>
+                                            <constraint firstAttribute="height" secondItem="launch-wordmark" secondAttribute="width" multiplier="328:1083.099616" id="wordmark-aspect"/>
                                         </constraints>
-                                    </imageView>
-                                    <label opaque="NO" userInteractionEnabled="NO" contentMode="left" text="Сервис для управления&#10;клубом и тренировками" numberOfLines="2" lineBreakMode="wordWrap" translatesAutoresizingMaskIntoConstraints="NO" id="launch-description">
-                                        <rect key="frame" x="24" y="376" width="225" height="34.5"/>
-                                        <fontDescription key="fontDescription" type="system" pointSize="14"/>
-                                        <color key="textColor" red="0.9843137255" green="0.9372549020" blue="0.8823529412" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
-                                    </label>
-                                    <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleToFill" image="AuthFilmSeam" translatesAutoresizingMaskIntoConstraints="NO" id="launch-seam">
-                                        <rect key="frame" x="313" y="422.5" width="80" height="16"/>
-                                        <constraints>
-                                            <constraint firstAttribute="width" constant="80" id="seam-width"/>
-                                            <constraint firstAttribute="height" constant="16" id="seam-height"/>
-                                        </constraints>
+                                        <accessibility key="accessibilityConfiguration" label="Matori"/>
                                     </imageView>
                                 </subviews>
+                                <color key="backgroundColor" red="0.1019607843" green="0.0941176471" blue="0.1254901961" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
                                 <constraints>
+                                    <constraint firstItem="launch-photo" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" constant="32" id="photo-x"/>
+                                    <constraint firstItem="launch-photo" firstAttribute="width" secondItem="launch-film" secondAttribute="width" multiplier="1.14" id="photo-width"/>
                                     <constraint firstItem="launch-photo" firstAttribute="top" secondItem="launch-film" secondAttribute="top" id="photo-top"/>
-                                    <constraint firstItem="launch-photo" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" id="photo-leading"/>
-                                    <constraint firstAttribute="trailing" secondItem="launch-photo" secondAttribute="trailing" id="photo-trailing"/>
                                     <constraint firstAttribute="bottom" secondItem="launch-photo" secondAttribute="bottom" id="photo-bottom"/>
-                                    <constraint firstItem="launch-status-shade" firstAttribute="top" secondItem="launch-film" secondAttribute="top" id="status-top"/>
-                                    <constraint firstItem="launch-status-shade" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" id="status-leading"/>
-                                    <constraint firstAttribute="trailing" secondItem="launch-status-shade" secondAttribute="trailing" id="status-trailing"/>
-                                    <constraint firstItem="launch-caption-shade" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" id="shade-leading"/>
-                                    <constraint firstAttribute="trailing" secondItem="launch-caption-shade" secondAttribute="trailing" id="shade-trailing"/>
-                                    <constraint firstAttribute="bottom" secondItem="launch-caption-shade" secondAttribute="bottom" id="shade-bottom"/>
-                                    <constraint firstItem="launch-signature" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" constant="10" id="signature-leading"/>
-                                    <constraint firstItem="launch-signature" firstAttribute="width" secondItem="launch-film" secondAttribute="width" multiplier="0.60" priority="999" id="signature-width"/>
-                                    <constraint firstItem="launch-description" firstAttribute="top" secondItem="launch-signature" secondAttribute="bottom" constant="-2" id="signature-bottom"/>
-                                    <constraint firstItem="launch-description" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" constant="24" id="caption-leading"/>
-                                    <constraint firstAttribute="bottom" secondItem="launch-description" secondAttribute="bottom" constant="28" id="caption-bottom"/>
-                                    <constraint firstAttribute="trailing" secondItem="launch-seam" secondAttribute="trailing" id="seam-trailing"/>
-                                    <constraint firstAttribute="bottom" secondItem="launch-seam" secondAttribute="bottom" id="seam-bottom"/>
+                                    <constraint firstItem="launch-shade" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" id="shade-left"/>
+                                    <constraint firstAttribute="trailing" secondItem="launch-shade" secondAttribute="trailing" id="shade-right"/>
+                                    <constraint firstItem="launch-shade" firstAttribute="top" secondItem="launch-film" secondAttribute="top" id="shade-top"/>
+                                    <constraint firstAttribute="bottom" secondItem="launch-shade" secondAttribute="bottom" id="shade-bottom"/>
+                                    <constraint firstItem="launch-status" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" id="status-left"/>
+                                    <constraint firstAttribute="trailing" secondItem="launch-status" secondAttribute="trailing" id="status-right"/>
+                                    <constraint firstItem="launch-status" firstAttribute="top" secondItem="launch-film" secondAttribute="top" id="status-top"/>
+                                    <constraint firstItem="launch-wordmark" firstAttribute="leading" secondItem="launch-film" secondAttribute="leading" constant="13.2" id="wordmark-left"/>
+                                    <constraint firstItem="launch-wordmark" firstAttribute="width" secondItem="launch-film" secondAttribute="width" multiplier="0.47" priority="999" id="wordmark-width"/>
                                 </constraints>
                             </view>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleToFill" image="AuthSheetShoulder" translatesAutoresizingMaskIntoConstraints="NO" id="launch-shoulder">
+                                <rect key="frame" x="0" y="317.1" width="393" height="30"/>
+                                <constraints><constraint firstAttribute="height" constant="30" id="shoulder-height"/></constraints>
+                            </imageView>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="launch-safe"/>
+                        <viewLayoutGuide id="launch-artwork" userLabel="Visible artwork"/>
                         <color key="backgroundColor" name="LaunchCanvas"/>
                         <constraints>
+                            <constraint firstItem="launch-artwork" firstAttribute="top" secondItem="launch-safe" secondAttribute="top" id="artwork-top"/>
+                            <constraint firstItem="launch-artwork" firstAttribute="leading" secondItem="launch-root" secondAttribute="leading" id="artwork-left"/>
+                            <constraint firstAttribute="trailing" secondItem="launch-artwork" secondAttribute="trailing" id="artwork-right"/>
+                            <constraint firstItem="launch-artwork" firstAttribute="height" secondItem="launch-safe" secondAttribute="height" multiplier="0.34" priority="750" id="artwork-height"/>
+                            <constraint firstItem="launch-artwork" firstAttribute="height" relation="lessThanOrEqual" secondItem="launch-safe" secondAttribute="height" constant="-465" priority="751" id="form-reserve"/>
                             <constraint firstItem="launch-film" firstAttribute="top" secondItem="launch-root" secondAttribute="top" id="film-top"/>
-                            <constraint firstItem="launch-film" firstAttribute="leading" secondItem="launch-root" secondAttribute="leading" id="film-leading"/>
-                            <constraint firstAttribute="trailing" secondItem="launch-film" secondAttribute="trailing" id="film-trailing"/>
-                            <constraint firstItem="launch-film" firstAttribute="bottom" secondItem="launch-safe" secondAttribute="centerY" id="film-bottom"/>
-                            <constraint firstItem="launch-status-shade" firstAttribute="bottom" secondItem="launch-safe" secondAttribute="top" constant="28" id="status-bottom"/>
+                            <constraint firstItem="launch-film" firstAttribute="leading" secondItem="launch-root" secondAttribute="leading" id="film-left"/>
+                            <constraint firstAttribute="trailing" secondItem="launch-film" secondAttribute="trailing" id="film-right"/>
+                            <constraint firstItem="launch-film" firstAttribute="bottom" secondItem="launch-artwork" secondAttribute="bottom" constant="30" id="film-bottom"/>
+                            <constraint firstItem="launch-status" firstAttribute="bottom" secondItem="launch-safe" secondAttribute="top" constant="28" id="status-bottom"/>
+                            <constraint firstItem="launch-wordmark" firstAttribute="centerY" secondItem="launch-artwork" secondAttribute="centerY" id="wordmark-y"/>
+                            <constraint firstItem="launch-shoulder" firstAttribute="leading" secondItem="launch-root" secondAttribute="leading" id="shoulder-left"/>
+                            <constraint firstAttribute="trailing" secondItem="launch-shoulder" secondAttribute="trailing" id="shoulder-right"/>
+                            <constraint firstItem="launch-shoulder" firstAttribute="bottom" secondItem="launch-film" secondAttribute="bottom" id="shoulder-bottom"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -89,9 +88,9 @@
         <image name="AuthFilmCaptionShade" width="400" height="180"/>
         <image name="AuthFilmStatusShade" width="10" height="90"/>
         <image name="AuthLaunchLockup" width="1083.099616" height="328"/>
-        <image name="AuthFilmSeam" width="80" height="16"/>
+        <image name="AuthSheetShoulder" width="400" height="30"/>
         <namedColor name="LaunchCanvas">
-            <color red="0.9843137255" green="0.9372549020" blue="0.8823529412" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+            <color red="0.9882352941" green="0.9725490196" blue="0.9529411765" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>
     </resources>
 </document>

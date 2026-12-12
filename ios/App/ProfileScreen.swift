@@ -122,10 +122,28 @@ private struct AccountEditSheet: View {
     var body: some View {
         EditSheet(title: "Изменить профиль", action: action) {
             Section {
-                TextField("Имя", text: $name).textContentType(.name)
-                TextField("Телефон", text: $phone).textContentType(.telephoneNumber).keyboardType(.phonePad)
-            } footer: {
-                Text("Телефон указывать необязательно.")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Имя")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityHidden(true)
+                    TextField("Ваше имя", text: $name)
+                        .textContentType(.name)
+                        .textInputAutocapitalization(.words)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel("Имя")
+                        .accessibilityIdentifier("profile.edit.name")
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Телефон (необязательно)")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityHidden(true)
+                    TextField("Номер телефона", text: $phone)
+                        .textContentType(.telephoneNumber)
+                        .keyboardType(.phonePad)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel("Телефон, необязательно")
+                        .accessibilityIdentifier("profile.edit.phone")
+                }
             }
             if let error = action.error { ProblemRow(message: error) }
             MutationButton(title: "Сохранить", state: action, disabled: name.trimmed.isEmpty) {

@@ -16,7 +16,7 @@ Athletes and martial-arts coaches. One account may be both. Athletes are indepen
 
 ## Capabilities and Constraints
 
-- Registration starts with a choice of athlete or coach, followed by name, email and password. Users can change their choice while filling out the form. Email verification via a link activates the selected role. Sign-in uses email and password. Phone is optional in the profile.
+- The registration form asks for an athlete or coach role, name, email and password. The role and the entries can be edited together. A link sent to the entered email activates the selected role. Sign-in uses email and password. The profile editor labels phone as optional.
 - Athlete tabs: Главная, Расписание, Турниры, Материалы, Прогресс.
 - Coach tabs: Главная, Команда, Турниры, Финансы, Материалы.
 - Profile and role switching are accessible through the Home avatar, never a sixth tab.
@@ -37,6 +37,8 @@ Athletes and martial-arts coaches. One account may be both. Athletes are indepen
 ## Brand Commitments
 
 The owner supplied Matori Brand Kit 1.0 on 8 December 2026 for the app, its web surfaces and its App Store listing. Write **Matori** in Latin script without inflection in Russian. Use the supplied outlined logos, icon artwork, type and colour roles. Branding and interaction decisions follow the kit and the implemented [design system](DESIGN.md).
+
+Show the Matori wordmark on its own. The owner will decide on any future tagline. Form labels, role choices and account instructions describe the action at hand.
 
 Keep the role-specific five-tab navigation. Root screens lead with content and actions. The owner requested native interaction and accessible text sizing for real training-day use.
 
