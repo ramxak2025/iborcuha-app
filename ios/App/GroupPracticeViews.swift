@@ -210,20 +210,54 @@ struct GroupPracticeEditor: View {
     }
 }
 
-struct PracticeFeedSection: View {
+@MainActor @Observable
+final class AthletePracticeFeed {
+    private(set) var items: [GroupPractice] = []
+    private(set) var error: String?
+    private(set) var verifiedDay: String?
+    private var generation = UUID()
+    var refresh = 0
+
+    func observe(model: AppModel, isActive: Bool, date: String?, groupID: String?) async {
+        guard !Task.isCancelled else { return }
+        let token = UUID()
+        generation = token
+        items = []
+        verifiedDay = nil
+        error = nil
+        guard isActive, model.role == .athlete, let owner = model.account?.id else { return }
+        repeat {
+            let day = date ?? PracticeCalendar.day(.now)
+            do {
+                let result = try await model.requireClient().practice(role: .athlete, date: day, groupId: groupID)
+                guard !Task.isCancelled, generation == token, model.account?.id == owner, model.role == .athlete else { return }
+                items = result.filter { !$0.materials.isEmpty && $0.date == day && (groupID == nil || $0.groupId == groupID) }
+                verifiedDay = day
+                error = nil
+            } catch {
+                guard !Task.isCancelled, generation == token, model.account?.id == owner, model.role == .athlete else { return }
+                items = []
+                verifiedDay = nil
+                self.error = readableError(error)
+            }
+            guard date == nil else { return }
+            do { try await Task.sleep(for: .seconds(max(1, PracticeCalendar.nextDay(after: .now).timeIntervalSinceNow))) }
+            catch { return }
+            guard generation == token, model.account?.id == owner, model.role == .athlete else { return }
+            items = []
+            verifiedDay = nil
+        } while !Task.isCancelled
+    }
+}
+
+/// The screen owns the request even when its optional practice section has no rows to mount.
+struct LoadAthletePractice: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
-    @State private var items: [GroupPractice] = []
-    @State private var error: String?
-    @State private var previouslyVisible = false
-    @State private var verifiedDay: String?
-    @State private var revision = 0
+    let feed: AthletePracticeFeed
     var date: String? = nil
     var groupID: String? = nil
-    var refresh = 0
-    var expanded = false
-    private var title: String { date == nil ? "Отработка сегодня" : "Отработка" }
-    private var request: Request { Request(date: date, group: groupID, owner: model.account?.id, role: model.role, phase: scenePhase, refresh: refresh, retry: revision) }
+    var enabled = true
 
     private struct Request: Equatable {
         let date: String?
@@ -231,44 +265,52 @@ struct PracticeFeedSection: View {
         let owner: String?
         let role: Role
         let phase: ScenePhase
+        let enabled: Bool
         let refresh: Int
-        let retry: Int
     }
 
+    func body(content: Content) -> some View {
+        let request = Request(date: date, group: groupID, owner: model.account?.id, role: model.role,
+                              phase: scenePhase, enabled: enabled, refresh: feed.refresh)
+        content.task(id: request) {
+            await feed.observe(model: model, isActive: request.enabled && request.phase == .active,
+                               date: request.date, groupID: request.group)
+        }
+    }
+}
+
+private struct PracticeVideoList: View {
+    @State private var feed = AthletePracticeFeed()
+    let date: String?
+    let groupID: String?
+
     var body: some View {
-        Group {
-            if let error, previouslyVisible || expanded || groupID != nil {
-                ProblemRow(message: error) { revision += 1 }
-            } else if verifiedDay == (date ?? PracticeCalendar.day(.now)), model.role == .athlete, scenePhase == .active {
-                if !items.isEmpty { rows }
-                else if expanded { EmptyRow(title: "Отработка снята", description: "У ваших групп на эту дату нет назначенных видео.") }
-            } else if expanded { ProgressView("Загрузка отработки…") }
-        }
-        .task(id: request) {
-            let expected = request
-            items = []
-            verifiedDay = nil
-            error = nil
-            guard expected.phase == .active, expected.role == .athlete, expected.owner != nil else { return }
-            repeat {
-                let day = date ?? PracticeCalendar.day(.now)
-                do {
-                    let result = try await model.requireClient().practice(role: .athlete, date: day, groupId: groupID)
-                    guard !Task.isCancelled, request == expected else { return }
-                    items = result.filter { !$0.materials.isEmpty && $0.date == day && (groupID == nil || $0.groupId == groupID) }
-                    verifiedDay = day
-                    previouslyVisible = !items.isEmpty
-                    error = nil
-                } catch {
-                    guard !Task.isCancelled, request == expected else { return }
-                    items = []; verifiedDay = nil; self.error = readableError(error)
-                }
-                guard date == nil else { return }
-                do { try await Task.sleep(for: .seconds(max(1, PracticeCalendar.nextDay(after: .now).timeIntervalSinceNow))) }
-                catch { return }
-                items = []; verifiedDay = nil
-            } while !Task.isCancelled
-        }
+        SportPage { PracticeFeedSection(feed: feed, date: date, groupID: groupID, expanded: true) }
+            .navigationTitle(date == nil ? "Отработка сегодня" : "Отработка")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
+            .modifier(LoadAthletePractice(feed: feed, date: date, groupID: groupID))
+            .refreshable { feed.refresh += 1 }
+    }
+}
+
+struct PracticeFeedSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+    let feed: AthletePracticeFeed
+    var date: String? = nil
+    var groupID: String? = nil
+    var expanded = false
+    private var items: [GroupPractice] { feed.items }
+    private var title: String { date == nil ? "Отработка сегодня" : "Отработка" }
+
+    var body: some View {
+        if let error = feed.error {
+            ProblemRow(message: "Не удалось загрузить отработку. " + error) { feed.refresh += 1 }
+        } else if feed.verifiedDay == (date ?? PracticeCalendar.day(.now)), model.role == .athlete, scenePhase == .active {
+            if !items.isEmpty { rows }
+            else if expanded { EmptyRow(title: "Отработка снята", description: "У ваших групп на эту дату нет назначенных видео.") }
+        } else if expanded { ProgressView("Загрузка отработки…") }
     }
 
     private var rows: some View {
@@ -282,8 +324,7 @@ struct PracticeFeedSection: View {
                     Spacer(minLength: 6)
                     if showAll {
                         NavigationLink {
-                            SportPage { PracticeFeedSection(date: date, groupID: groupID, expanded: true) }
-                                .navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
+                            PracticeVideoList(date: date, groupID: groupID)
                         } label: { Text("Все").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44) }
                         .accessibilityLabel("Все видео отработки")
                     }

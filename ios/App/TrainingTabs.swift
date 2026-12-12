@@ -73,7 +73,7 @@ struct TrainingHome: View {
     @State private var createGroup = false
     @State private var createSession = false
     @State private var practiceGroup: TrainingGroup?
-    @State private var practiceRefresh = 0
+    @State private var practiceFeed = AthletePracticeFeed()
     let role: Role
     let showSchedule: () -> Void
     let showProgress: () -> Void
@@ -127,7 +127,7 @@ struct TrainingHome: View {
                 quickActions
             }
             if role == .athlete {
-                PracticeFeedSection(refresh: practiceRefresh)
+                PracticeFeedSection(feed: practiceFeed)
             } else if !groups.items.isEmpty {
                 coachPracticeEntry
             }
@@ -165,7 +165,8 @@ struct TrainingHome: View {
         .onChange(of: model.pendingInvitation) { _, code in
             if code != nil && role == .athlete { join = true }
         }
-        .refreshable { practiceRefresh += 1; await load() }
+        .modifier(LoadAthletePractice(feed: practiceFeed, enabled: role == .athlete))
+        .refreshable { practiceFeed.refresh += 1; await load() }
     }
 
     @ViewBuilder private var coachPracticeEntry: some View {

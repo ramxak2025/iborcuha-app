@@ -366,6 +366,7 @@ struct SessionDetailScreen: View {
     @State private var cancelling = false
     @State private var checkedIn = false
     @State private var practice = false
+    @State private var practiceFeed = AthletePracticeFeed()
     @State private var action = ActionState()
     let role: Role
     let didChange: () async -> Void
@@ -375,6 +376,8 @@ struct SessionDetailScreen: View {
         self.role = role
         self.didChange = didChange
     }
+
+    private var practiceDay: String? { APIDate.parse(session.startsAt).map { PracticeCalendar.day($0) } }
 
     var body: some View {
         SportPage {
@@ -426,16 +429,18 @@ struct SessionDetailScreen: View {
                 Button("Сканировать QR тренировки", systemImage: "qrcode.viewfinder") { scan = true }
                     .buttonStyle(SportPrimaryButtonStyle())
             }
-            if session.status == .scheduled, let date = APIDate.parse(session.startsAt) {
+            if session.status == .scheduled, let practiceDay {
                 if role == .coach {
                     Button("Отработка группы", systemImage: "play.rectangle.on.rectangle") { practice = true }
                         .buttonStyle(TrainingTextButtonStyle()).accessibilityIdentifier("session.practice")
                 } else {
-                    PracticeFeedSection(date: PracticeCalendar.day(date), groupID: session.groupId)
+                    PracticeFeedSection(feed: practiceFeed, date: practiceDay, groupID: session.groupId)
                 }
             }
             if let error = action.error { ProblemRow(message: error) }
         }
+        .modifier(LoadAthletePractice(feed: practiceFeed, date: practiceDay, groupID: session.groupId,
+                                     enabled: role == .athlete && session.status == .scheduled && practiceDay != nil))
         .navigationTitle("Тренировка")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
