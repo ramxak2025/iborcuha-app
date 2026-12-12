@@ -1,0 +1,2 @@
+#include "Release.xcconfig"
+BORCUHA_APS_ENTITLEMENT = production

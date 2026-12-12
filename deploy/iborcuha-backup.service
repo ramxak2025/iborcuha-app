@@ -1,0 +1,17 @@
+[Unit]
+Description=Backup iBorcuha PostgreSQL
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=iborcuha
+Group=iborcuha
+EnvironmentFile=/etc/iborcuha/server.env
+ExecStart=/opt/iborcuha/backup.sh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/iborcuha
+UMask=0077

@@ -1,0 +1,5 @@
+#include "Base.xcconfig"
+BORCUHA_API_BASE_URL = https:$(SLASH)$(SLASH)62.217.182.252/api/v1
+INFOPLIST_PREPROCESSOR_DEFINITIONS = BORCUHA_ALLOW_LOOPBACK=0
+BORCUHA_APS_ENTITLEMENT = development
+#include? "Local.xcconfig"
