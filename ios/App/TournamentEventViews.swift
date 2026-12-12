@@ -9,7 +9,7 @@ struct TournamentEventCard: View {
     private var asset: TournamentPosterAsset? { TournamentPosterAsset(event) }
 
     private var sports: String {
-        event.sports.map { $0 == "bjj" ? "BJJ" : CompetitionDates.sport($0) }.joined(separator: " · ")
+        event.sports.map(CompetitionDates.sport).joined(separator: " · ")
     }
 
     var body: some View {

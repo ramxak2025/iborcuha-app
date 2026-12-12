@@ -325,7 +325,7 @@ enum CompetitionDates {
 
     static func sport(_ id: String) -> String {
         switch id {
-        case "bjj": "Бразильское джиу-джитсу"
+        case "bjj": "BJJ"
         case "grappling": "Грэпплинг"
         case "sambo": "Самбо"
         case "judo": "Дзюдо"
