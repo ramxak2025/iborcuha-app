@@ -10,7 +10,10 @@ import type { Pool } from "./db.js";
 import { registerFinance } from "./finance.js";
 import { registerGroups } from "./groups.js";
 import { ApiError, missing } from "./http.js";
+import { registerMaterialCategories } from "./material-categories.js";
 import { registerNotifications } from "./notifications.js";
+import { registerPractice } from "./practice.js";
+import { registerTournaments } from "./tournaments.js";
 
 export async function buildApp(config: Config, pool: Pool) {
   const app = fastify({
@@ -66,7 +69,10 @@ export async function buildApp(config: Config, pool: Pool) {
     registerAttendance(api, pool, config);
     registerFinance(api, pool, config);
     registerContent(api, pool);
+    registerMaterialCategories(api, pool);
+    registerPractice(api, pool, config);
     registerNotifications(api, pool);
+    registerTournaments(api, pool, config);
   }, { prefix: "/api/v1" });
   registerAdmin(app, pool, config);
   return app;

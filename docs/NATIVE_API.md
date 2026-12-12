@@ -45,6 +45,15 @@ createMembership(_ input: MembershipCreate, idempotencyKey: UUID) -> Membership
 createPayment(_ input: PaymentCreate, idempotencyKey: UUID) -> Payment
 
 materials(role: Role) -> [TrainingMaterial]
+material(id: String, role: Role) -> TrainingMaterial
+materialCategories(role: Role) -> [MaterialCategory]
+createMaterialCategory(_ input: MaterialCategoryCreate) -> MaterialCategory
+updateMaterialCategory(id: String, _ input: MaterialCategoryUpdate) -> MaterialCategory
+reorderMaterialCategories(_ input: MaterialCategoryOrder)
+deleteMaterialCategory(id: String)
+practice(role: Role, date: String? = nil, groupId: String? = nil) -> [GroupPractice]
+setPractice(groupId: String, date: String, materialIds: [String]) -> GroupPractice
+tournaments() -> TournamentCalendar
 createMaterial(_ input: MaterialCreate) -> TrainingMaterial
 updateMaterial(id: String, _ input: MaterialUpdate) -> TrainingMaterial
 deleteMaterial(id: String)

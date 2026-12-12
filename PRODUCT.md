@@ -20,19 +20,20 @@ Athletes and martial-arts coaches. One account may be both. Athletes are indepen
 - Athlete tabs: Главная, Расписание, Турниры, Материалы, Прогресс.
 - Coach tabs: Главная, Команда, Турниры, Финансы, Материалы.
 - Profile and role switching are accessible through the Home avatar, never a sixth tab.
-- Tournaments are an intentional placeholder, not a working tournament engine.
+- Both roles share a competition calendar. Athletes can filter by sport, choose a date, and open the event on its official site. The calendar also works for an athlete who trains independently.
 - No workout diary and no chat. Coach announcements to selected groups, with notifications.
 - Manual payment accounting only. Memberships may be time-based or visit-based. Athlete sees receipts, expiry, and remaining visits per coach.
 - Attendance is either coach-marked or athlete QR check-in. One class charges at most one visit; reversing an attendance returns the visit. QR is bound to the class and access is checked on the server.
-- Athlete progress: history of weight, belts/ranks by sport, and personal achievements. Personal competition achievements do not create a tournament module.
-- Material library: YouTube/VK links, categories, group access. No video/file uploads.
+- Athlete progress includes weight history, belts or ranks by sport and personal achievements.
+- Coaches organize YouTube and VK links in two levels of categories and choose the audience for each video. A dated group practice can contain several videos in the coach's chosen order.
 - Server-side authorization scopes every record. An athlete's personal account is never a child record deleted with a coach.
 
 ## Athlete tools
 
 1. **Round timer.** Athletes and coaches open the local timer from Home after signing in. A program defines preparation, work, rest and the number of rounds. Users can save programs and return to an active timer after locking the phone.
 2. **Apple Health.** An athlete can connect step count and walking/running distance from Progress. Each metric has its own iOS read permission. The seven-day view uses local calendar dates and distinguishes missing measurements from zero. The choice to display activity belongs to the current account on that iPhone. Measurements stay on the device.
-3. **Training materials.** Athletes browse the videos shared with them by technique or search by title, coach and category. Coaches select a category or enter their own when publishing a link. Older categories and each material’s group access carry forward.
+3. **Training materials.** Athletes can open today's practice from Home or use the right-hand category menu in Materials. Videos open inside Matori using the provider's embedded player. Before opening it, the app verifies the viewer's access again.
+4. **Tournaments.** Shaka Sports, ACBJJ and the federation calendars supply dates and official links. A multi-day event remains visible through its final day. Each source has its own update status.
 
 ## Brand Commitments
 

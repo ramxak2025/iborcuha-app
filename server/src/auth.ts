@@ -372,6 +372,8 @@ export function registerAuth(app: FastifyInstance, pool: Pool, config: Config) {
       await db.query(`UPDATE financial_keys SET response=jsonb_set(response,'{coachName}',to_jsonb('Удалённый аккаунт'::text))
         WHERE coach_id=$1 AND response ? 'coachName'`, [actor.id]);
       await db.query("DELETE FROM materials WHERE coach_id=$1", [actor.id]);
+      await db.query("DELETE FROM material_category_redirects WHERE coach_id=$1", [actor.id]);
+      await db.query("DELETE FROM material_categories WHERE coach_id=$1", [actor.id]);
       await db.query("DELETE FROM announcements WHERE coach_id=$1", [actor.id]);
       await db.query(`UPDATE delivery_outbox SET discarded_at=now(),payload='{}'
         WHERE account_id=$1 AND delivered_at IS NULL AND discarded_at IS NULL`, [actor.id]);

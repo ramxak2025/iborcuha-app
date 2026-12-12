@@ -354,7 +354,7 @@ test("PostgreSQL API invariants", async t => {
     await t.test("content, progress, notification preference and revoked relationships", async () => {
       const deviceToken = "ab".repeat(32);
       await http("PUT", "/devices", { token: deviceToken, environment: "sandbox" }, ap);
-      const material = { title: "Проход в ноги", url: "https://youtu.be/abcd", category: "Техника", groupIds: [group.id] };
+      const material = { title: "Проход в ноги", url: "https://youtu.be/abcdefghijk", category: "Техника", groupIds: [group.id] };
       const entry = await http("POST", "/materials", material, cp);
       await http("POST", "/materials", { ...material, groupIds: [group2.id] }, cp, {}, 404);
       await http("POST", "/materials", { ...material, url: "https://youtube.com.evil.invalid/test" }, cp, {}, 400);

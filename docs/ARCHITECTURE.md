@@ -18,7 +18,11 @@ The root presents the email/password form while the account is unconfirmed. Rest
 
 The athlete’s activity controller reads `stepCount` and `distanceWalkingRunning` through HealthKit after an explicit opt-in. The per-account preference uses a device-only Keychain item. Daily totals live in memory while the activity is visible. Calendar-day boundaries use the current time zone, and either metric can be missing independently. Changing roles or accounts drops the previous controller. [Apple HealthKit authorization](https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data)
 
-The technique catalog indexes the material records returned for the signed-in role. Its category paths are readable strings in the existing `category` field. Known older labels map to the corresponding branch, and custom labels remain available. The API continues to enforce group membership and coaching relationships before the client receives any records.
+Coaches own a two-level category tree. Materials reference category IDs and keep a readable path for older clients. Every athlete query scopes videos to active coaching relationships and group memberships, including queries for category names and the single video used for playback. Matori opens YouTube and VK in their official WebKit players after the fresh single-material read.
+
+A practice belongs to a group and a calendar date in the configured business time zone. Saving its ordered video IDs requires ownership and existing access for that group. The athlete's Home resolves current membership and video visibility on every read.
+
+The worker refreshes each tournament calendar on a six-hour schedule separately from email and push delivery. Each source has its own stored events, timestamp, retry schedule and lease. The API reads PostgreSQL while the remote calendar is slow or unavailable. The date range uses the published local calendar dates. The app displays a link to the organizer or official event guide.
 
 ## Wire conventions
 
@@ -36,7 +40,9 @@ Session response: `{accessToken, refreshToken, user}`. Registration returns `{ve
 - `AttendanceMember`: `athleteId,name,present,remainingVisits?`.
 - `Membership`: `id,athleteId,athleteName,coachId,coachName,groupId?,title,type,priceMinor,currency,startsOn,endsOn?,visitsTotal?,visitsRemaining?,status` (type `period|visits`; currency RUB; startsOn/endsOn date-only).
 - `Payment`: `id,membershipId,athleteId,athleteName,amountMinor,currency,paidAt,note`.
-- `TrainingMaterial`: `id,coachId,coachName,title,url,category,groupIds:[String],createdAt`.
+- `TrainingMaterial`: `id,coachId,coachName,title,url,category,categoryId?,groupIds:[String],createdAt`.
+- `MaterialCategory`: `id,coachId,coachName,name,parentId?,position`.
+- `GroupPractice`: `groupId,groupName,coachId,coachName,date,materials`.
 - `Announcement`: `id,coachId,coachName,title,body,groupIds:[String],createdAt,readAt?`.
 - `ProgressEntry`: `id,kind,value,sport?,occurredOn,note,createdAt` (kind `weight|rank|achievement`; value String, numeric string for weight).
 - `Invitation`: `code,expiresAt,coachName,groupId?`.
@@ -85,7 +91,10 @@ Finance:
 - No online charging or payment provider.
 
 Content:
-- GET `/materials?role=...` -> TrainingMaterial[]. POST `/materials` `{title,url,category,groupIds}` -> TrainingMaterial. PATCH `/materials/:id` same optional -> TrainingMaterial. DELETE -> ok. Validate HTTPS YouTube/VK URLs; empty groupIds means all active connected athletes; nonempty IDs must belong to coach.
+- GET `/materials?role=...` lists visible materials. GET `/materials/:id?role=...` resolves one visible video. POST and PATCH accept `title,url,categoryId,groupIds` and support the legacy text `category`. An empty group list targets all active connected athletes. The coach must own every selected group.
+- GET `/material-categories?role=...` lists visible categories. Coaches can POST a category, PATCH its name, PUT a sibling list to `/material-categories/order`, or DELETE a category. Removing a category retains its videos.
+- GET `/practice?role=...&date=YYYY-MM-DD&groupId=...` defaults to today. PUT `/groups/:id/practice/:date` replaces the group's ordered `materialIds` in one transaction. An empty array clears the selection.
+- GET `/tournaments` returns the authenticated calendar `{items,sources}`. Each event includes sports, start and optional end dates, an official HTTPS URL and the published location when available. Per-source status includes the last successful refresh time and whether it is stale.
 - GET `/announcements?role=...` -> Announcement[]. POST `/announcements` `{title,body,groupIds}` -> Announcement. DELETE `/announcements/:id` -> ok. POST `/announcements/:id/read` -> ok.
 - GET `/progress` -> ProgressEntry[]. POST `/progress` `{kind,value,sport?,occurredOn,note}` -> ProgressEntry. DELETE `/progress/:id` -> ok. Athlete-owned, no implicit coach-wide access to all private progress.
 - PUT `/devices` `{token,environment}` -> ok, APNs registration with account binding; DELETE `/devices/:token` -> ok.
