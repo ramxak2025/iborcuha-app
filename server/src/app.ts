@@ -29,8 +29,8 @@ export async function buildApp(config: Config, pool: Pool) {
     const brandSources = reply.getHeader("Content-Type") === "text/html; charset=utf-8"
       ? "; img-src 'self'; font-src 'self';"
       : "";
-    reply.header("Cache-Control", "no-store")
-      .header("X-Content-Type-Options", "nosniff")
+    if (!reply.hasHeader("Cache-Control")) reply.header("Cache-Control", "no-store");
+    reply.header("X-Content-Type-Options", "nosniff")
       .header("Referrer-Policy", "no-referrer")
       .header("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'${brandSources}`);
     return payload;

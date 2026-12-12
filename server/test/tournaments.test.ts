@@ -8,14 +8,16 @@ import { createPool, one } from "../src/db.js";
 import { migrate } from "../src/migrations.js";
 import { createTournamentPageReader, TournamentFetchError } from "../src/tournament-fetch.js";
 import { parseACBJJPage, parseShakaDetail, parseShakaPage } from "../src/tournament-promoters.js";
-import { refreshShakaDetail, shakaPageReader } from "../src/tournament-shaka.js";
+import { refreshShakaDetail, refreshShakaPoster, shakaPageReader } from "../src/tournament-shaka.js";
 import { tournamentSources } from "../src/tournament-sources.js";
 import type { TournamentCandidate, TournamentPage, TournamentSource } from "../src/tournament-types.js";
 import { synchronizeTournaments } from "../src/tournaments.js";
 
 const acbjjCard = (id: string, key: string, title: string, dates: string) => `<article class="evt">
   <a class="evt-link" href="https://acbjj.smoothcomp.com/en/event/${id}/schedule">
-    <img alt="${title} · Hamdan Sports Complex">
+    <div class="evt-media"><img class="evt-img" src="acbjj24/${key}-1080.webp"
+      srcset="acbjj24/${key}-640.webp 640w, acbjj24/${key}-1920.webp 1920w, acbjj24/show-1920.webp 1920w"
+      alt="${title} · ${dates} · Hamdan Sports Complex"></div>
     <span class="evt-date">${dates}</span><h3 class="evt-name">${title}</h3><p class="evt-format">GI · NO-GI</p>
   </a><a class="schedule-guide-link" href="athletes/?event=${key}#schedule">Athlete guide</a></article>`;
 
@@ -31,22 +33,29 @@ test("ACBJJ imports the two athlete events and skips the ticket show", () => {
     ["36388", "2026-12-11", "2026-12-14", ["bjj"]], ["36389", "2026-12-13", "2026-12-15", ["bjj"]],
   ]);
   assert.ok(items.every(item => item.location === "Dubai, Hamdan Sports Complex" && item.sourceURL.startsWith("https://acbjj.com/athletes/")));
+  assert.deepEqual(items.map(item => [item.posterURL, item.posterThumbnailURL]), [
+    ["https://acbjj.com/acbjj24/world-1920.webp", "https://acbjj.com/acbjj24/world-640.webp"],
+    ["https://acbjj.com/acbjj24/supercup-1920.webp", "https://acbjj.com/acbjj24/supercup-640.webp"],
+  ]);
+  assert.equal(parseACBJJPage(html.replace('alt="WORLD OPEN CHAMPIONSHIP · 11–14 DECEMBER 2026 · Hamdan Sports Complex"',
+    'alt="Hamdan Sports Complex"')).items[0]?.posterURL, undefined);
   assert.ok(items.every(item => item.registrationURL === null && item.facts?.some(fact => fact.value === "Gi · No-Gi")));
   const withRegistration = html.replace("/en/event/36388/schedule", "/en/event/36388/registration")
     .replace("<p class=\"evt-format\">GI · NO-GI</p>", '<p class="evt-format">GI · NO-GI</p><span class="evt-cta">Register</span>');
   assert.equal(parseACBJJPage(withRegistration).items[0]?.registrationURL, "https://acbjj.smoothcomp.com/en/event/36388/registration");
   assert.equal(parseACBJJPage(withRegistration.replace("/en/event/36388/registration", "/en/event/36388/schedule")).items[0]?.registrationURL, null);
-  assert.throws(() => parseACBJJPage(html.replace("13–15 DECEMBER 2026", "TBD")), /Incomplete/);
+  assert.throws(() => parseACBJJPage(html.replace('class="evt-date">13–15 DECEMBER 2026', 'class="evt-date">TBD')), /Incomplete/);
 });
 
 test("Shaka recognizes supported matches, fact fields and explicit cancellations", () => {
-  const card = (id: number, title: string, day: string) => `<article class="card"><h6 class="card-title"><a href="/event/${id}">${title}</a></h6>
+  const card = (id: number, title: string, day: string, art?: string) => `<article class="card"><h6 class="card-title"><a href="/event/${id}">${title}</a></h6>
+    ${art ? `<div class="card-thumb"><a href="/event/${id}"><img src="${art}"></a></div>` : ""}
     <div class="card-date"><span>${day}</span></div><div class="card-adress"><a href="https://yandex.ru/maps/?text=Омск">г. Омск &amp; область</a></div></article>`;
   const html = `<h1 class="section-title">BJJ / Grappling / Wrestling</h1><main class="card-list">${card(1, "Турнир по бразильскому джиу-джитсу", "31 декабря 2026 – 2 января 2027")}
-    ${card(2, "Кубок по грэпплингу UWW", "12 Декабря 2026")}${card(3, "Первенство по самбо", "ОТМЕНА ТУРНИРА")}
+    ${card(2, "Кубок по грэпплингу UWW", "12 Декабря 2026", "/images/rsz_1796648131_афиша №2.jpg")}${card(3, "Первенство по самбо", "ОТМЕНА ТУРНИРА")}
     ${card(4, "MMA + BJJ", "12 декабря 2026")}${card(5, "BJJ Open Mat", "13 декабря 2026")}
-    ${card(6, "Соревнования по дзюдо", "1 мая")}${card(7, "AJP TOUR MOSCOW FESTIVAL - GI", "19 декабря 2026")}
-    ${card(8, "ADCC Rostov Open 2026", "12 Декабря 2026")}
+    ${card(6, "Соревнования по дзюдо", "1 мая")}${card(7, "AJP TOUR MOSCOW FESTIVAL - GI", "19 декабря 2026", "/images/shakasports_wide.jpg")}
+    ${card(8, "ADCC Rostov Open 2026", "12 Декабря 2026", "https://shakasports.com.evil.invalid/images/rsz_1796648131_other.jpg")}
     <article class="card"><h6 class="card-title"><a href="/add">Разместить турнир</a></h6></article></main>`;
   const page = parseShakaPage(html);
   assert.deepEqual(page.cancelledKeys, ["3"]);
@@ -54,6 +63,10 @@ test("Shaka recognizes supported matches, fact fields and explicit cancellations
     ["1", "2026-12-31", "2027-01-02", ["bjj"]], ["2", "2026-12-12", null, ["grappling"]],
     ["7", "2026-12-19", null, ["bjj"]], ["8", "2026-12-12", null, ["grappling"]],
   ]);
+  assert.equal(page.items.find(item => item.sourceKey === "2")?.posterURL,
+    "https://shakasports.com/images/rsz_1796648131_%D0%B0%D1%84%D0%B8%D1%88%D0%B0%20%E2%84%962.jpg");
+  assert.ok(page.items.filter(item => ["7", "8"].includes(item.sourceKey)).every(item => item.posterURL === undefined));
+  assert.ok(parseShakaPage(html.replace("shakasports_wide.jpg", "rsz_1796648131_афиша №2.jpg")).items.every(item => item.posterURL === undefined));
   assert.ok(page.items.every(item => item.location === "г. Омск & область"));
   assert.throws(() => parseShakaPage("<main>Service unavailable</main>"), /Unrecognized/);
 });
@@ -223,13 +236,42 @@ test("PostgreSQL tournament sync retains the last valid data and serves a filter
     const fixture = (sourceKey: string): TournamentCandidate => ({
       ...item, sourceKey, title: `Турнир ${sourceKey}`, startsOn: "2090-12-20", endsOn: null,
       sourceURL: `https://shakasports.com/event/${sourceKey}`, facts: [{ label: "Формат", value: "Gi" }],
+      posterURL: `https://shakasports.com/images/rsz_1796648131_${sourceKey}.png`,
     });
     await db.query("UPDATE tournament_sources SET next_attempt_at=now() WHERE id='shaka'");
     await synchronizeTournaments(db, { ...options, sources: [{ ...mirror, linkHosts: ["shakasports.com"],
       load: async () => ({ items: [fixture("1765"), fixture("2306")] }) }] });
     const id = `shaka:${digest("2306")}`;
-    assert.deepEqual((await readDetail(id, tokens[1]!)).facts, [{ label: "Формат", value: "Gi" }]);
+    const initialDetail = await readDetail(id, tokens[1]!);
+    assert.deepEqual(initialDetail.facts, [{ label: "Формат", value: "Gi" }]);
+    assert.equal(initialDetail.event.posterURL, fixture("2306").posterURL);
     assert.ok((await one(db, "SELECT detail_priority_at FROM tournaments WHERE id=$1", [id]))?.detail_priority_at);
+    assert.ok((await one(db, "SELECT poster_priority_at FROM tournaments WHERE id=$1", [id]))?.poster_priority_at);
+
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg==", "base64");
+    const readImage = (imageResponse: Response) => createTournamentPageReader("https://shakasports.com/bjj", options.signal, async target => {
+      if (String(target).endsWith("/robots.txt")) return new Response("User-agent: *\n");
+      assert.equal(String(target), fixture("2306").posterURL);
+      return imageResponse;
+    });
+    await assert.rejects(refreshShakaPoster(db, readImage(new Response("<h1>Login</h1>", { headers: { "content-type": "image/png" } })),
+      today, options.signal), /Unexpected source image bytes/);
+    assert.equal((await readDetail(id)).event.posterURL, initialDetail.event.posterURL);
+    await db.query("UPDATE tournaments SET poster_next_attempt_at=now() WHERE id=$1", [id]);
+    await refreshShakaPoster(db, readImage(new Response(image, { headers: { "content-type": "image/png" } })), today, options.signal);
+    const cachedEvent = (await readDetail(id)).event;
+    const asset = new URL(cachedEvent.posterURL);
+    assert.equal(asset.origin, "https://example.invalid");
+    assert.equal(cachedEvent.posterThumbnailURL, null);
+    assert.equal((await read()).items.find((event: { id: string }) => event.id === id).posterURL, asset.href);
+    const response = await app.inject({ url: asset.pathname });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers["content-type"], "image/png");
+    assert.match(String(response.headers["cache-control"]), /^public,.*immutable/);
+    assert.deepEqual(response.rawPayload, image);
+    assert.equal((await app.inject({ url: asset.pathname, headers: { "if-none-match": String(response.headers.etag) } })).statusCode, 304);
+    await db.query("UPDATE tournaments SET poster_url=$2 WHERE id=$1", [id, "https://shakasports.com/images/rsz_1796648131_replaced.jpg"]);
+    assert.equal((await app.inject({ url: asset.pathname })).statusCode, 404);
     await refreshShakaDetail(db, async url => {
       assert.equal(url, "https://shakasports.com/event/2306");
       return shakaEventDetail("2306", "Турнир 2306");

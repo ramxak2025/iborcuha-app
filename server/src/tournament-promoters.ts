@@ -1,5 +1,6 @@
 import { load } from "cheerio/slim";
 import { date } from "./http.js";
+import { acbjjPosters, shakaPosterURL } from "./tournament-posters.js";
 import { tournamentFact, type SportID, type TournamentCandidate, type TournamentDetails, type TournamentPage } from "./tournament-types.js";
 
 const englishMonths = "january february march april may june july august september october november december".split(" ");
@@ -85,6 +86,19 @@ export function parseShakaPage(html: string): TournamentPage {
 
   const items = new Map<string, TournamentCandidate>();
   const cancelled = new Set<string>();
+  const posterOwners = new Map<string, Set<string>>();
+  const cardPosters = new Map<string, string>();
+  for (const card of cards) {
+    const item = $(card);
+    const id = shakaEventId(item.find(".card-title a[href]").first().attr("href"));
+    const image = item.find(".card-thumb > a[href] > img").first();
+    const poster = shakaPosterURL(image.attr("src"));
+    if (!id || !poster || shakaEventId(image.parent().attr("href")) !== id) continue;
+    const owners = posterOwners.get(poster) ?? new Set<string>();
+    owners.add(id);
+    posterOwners.set(poster, owners);
+    cardPosters.set(id, poster);
+  }
   let classified = 0;
   let undated = 0;
   for (const element of cards) {
@@ -122,8 +136,10 @@ export function parseShakaPage(html: string): TournamentPage {
     const facts = [...tournamentFact("Формат", giFormat(title)), ...tournamentFact("Участники", publishedAgeGroups(title)),
       ...tournamentFact("Правила", rules),
       ...tournamentFact("Ранняя регистрация до", cutoff && date.safeParse(cutoff[1]).success ? `${displayDay(cutoff[1]!, true)}, ${cutoff[2]}` : undefined)];
+    const poster = cardPosters.get(id);
     if (!items.has(id)) items.set(id, { sourceKey: id, title, sports, ...dates, location: location || null,
-      sourceURL: `https://shakasports.com/event/${id}`, organizer: null, ...(facts.length ? { facts } : {}) });
+      sourceURL: `https://shakasports.com/event/${id}`, organizer: null, ...(facts.length ? { facts } : {}),
+      ...(poster && posterOwners.get(poster)?.size === 1 ? { posterURL: poster } : {}) });
   }
   if (undated * 2 > classified) throw new Error("Dates missing from Shaka event listing");
   return { items: [...items.values()].filter(item => !cancelled.has(item.sourceKey)), cancelledKeys: [...cancelled] };
@@ -207,7 +223,13 @@ export function parseACBJJPage(html: string): TournamentPage {
     }
     const guide = URL.parse(card.find(".schedule-guide-link").attr("href") ?? "", "https://acbjj.com/");
     const guideURL = guide?.origin === "https://acbjj.com" && guide.pathname === "/athletes/" && guide.searchParams.has("event");
-    const publishedVenue = venue && card.find("img[alt]").first().attr("alt")?.includes(venue) ? venue : "";
+    const art = card.find(".evt-media img.evt-img").first();
+    const alt = clean(art.attr("alt") ?? "");
+    const publishedVenue = venue && alt.includes(venue) ? venue : "";
+    const artDays = dateSpan(alt);
+    const hasEventArt = alt.toLowerCase().includes(title.toLowerCase()) &&
+      artDays?.startsOn === dates.startsOn && artDays.endsOn === dates.endsOn;
+    const posters = hasEventArt ? acbjjPosters(art.attr("src"), art.attr("srcset")) : {};
     const normalizedFormat = [giFormat(formats), /\bBATTLE\b/i.test(formats) ? "Battle" : ""].filter(Boolean).join(" · ");
     const days = card.find(".schedule-day").toArray().map(day => ({
       date: $(day).find("time[datetime]").attr("datetime")!,
@@ -240,7 +262,7 @@ export function parseACBJJPage(html: string): TournamentPage {
       !link.username && !link.password ? link.href : null;
     return { sourceKey, title: /^acbjj\b/i.test(title) ? title : `ACBJJ ${title}`, sports: ["bjj" as const], ...dates,
       location: [city, publishedVenue].filter(Boolean).join(", ") || null,
-      sourceURL: guideURL ? guide.href : `https://acbjj.smoothcomp.com/en/event/${sourceKey}`, organizer: "ACBJJ", facts, registrationURL };
+      sourceURL: guideURL ? guide.href : `https://acbjj.smoothcomp.com/en/event/${sourceKey}`, organizer: "ACBJJ", facts, registrationURL, ...posters };
   });
   return { items };
 }

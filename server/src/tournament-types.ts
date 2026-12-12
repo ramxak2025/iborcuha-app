@@ -23,6 +23,8 @@ export interface TournamentCandidate {
   organizer: string | null;
   facts?: TournamentFact[];
   registrationURL?: string | null;
+  posterURL?: string;
+  posterThumbnailURL?: string;
 }
 
 export interface TournamentPage {
