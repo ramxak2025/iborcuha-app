@@ -124,6 +124,11 @@ struct TrainingHome: View {
             .padding(.top, 5)
             VStack(alignment: .leading, spacing: 4) {
                 nextTraining
+                if role == .athlete, let health = model.activityHealth {
+                    ActivityHealthEntryView(health: health, placement: .home)
+                        .id(ObjectIdentifier(health))
+                        .padding(.top, 4)
+                }
                 quickActions
             }
             if role == .athlete {
@@ -166,7 +171,13 @@ struct TrainingHome: View {
             if code != nil && role == .athlete { join = true }
         }
         .modifier(LoadAthletePractice(feed: practiceFeed, enabled: role == .athlete))
-        .refreshable { practiceFeed.refresh += 1; await load() }
+        .refreshable {
+            practiceFeed.refresh += 1
+            let health = role == .athlete ? model.activityHealth : nil
+            async let activity: Void? = health?.refresh()
+            await load()
+            _ = await activity
+        }
     }
 
     @ViewBuilder private var coachPracticeEntry: some View {

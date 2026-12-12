@@ -2,90 +2,112 @@ import BorcuhaCore
 import SwiftUI
 
 struct ActivityHealthEntryView: View {
-    @State private var scope: ActivityHealthScope
-    private var health: ActivityHealthController { scope.health }
+    enum Placement { case home, progress }
 
-    init(health: ActivityHealthController) {
-        _scope = State(initialValue: ActivityHealthScope(health: health))
-    }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let health: ActivityHealthController
+    var placement: Placement = .progress
 
     var body: some View {
         NavigationLink {
-            ActivityHealthView(scope: scope)
+            ActivityHealthView(health: health)
         } label: {
             HStack(spacing: 13) {
-                Image(systemName: "figure.walk")
-                    .font(.title2.weight(.medium))
-                    .foregroundStyle(TrainingStyle.action)
-                    .accessibilityHidden(true)
+                if placement == .progress || !typeSize.isAccessibilitySize {
+                    Image(systemName: "figure.walk")
+                        .font(.title2.weight(.medium))
+                        .foregroundStyle(TrainingStyle.action)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(health.status == .connected ? "Активность сегодня" : "Шаги и дистанция")
-                        .font(.headline)
-                    Text(summary)
-                        .font(.subheadline)
-                        .foregroundStyle(TrainingStyle.secondaryText)
+                    Text(title).font(.headline)
+                    if placement == .home, let day = todayWithReadings {
+                        homeReadings(day)
+                    } else {
+                        Text(summary)
+                            .font(.subheadline)
+                            .foregroundStyle(TrainingStyle.secondaryText)
+                    }
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                     .foregroundStyle(TrainingStyle.secondaryText)
                     .accessibilityHidden(true)
             }
+            .multilineTextAlignment(.leading)
             .padding(.horizontal, 15)
-            .padding(.vertical, 12)
+            .padding(.vertical, placement == .home ? 9 : 12)
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
             .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .modifier(ActivityHealthRefresh(scope: scope))
+        .accessibilityLabel(title)
+        .accessibilityValue(summary)
+        .accessibilityHint("Открывает активность за семь дней")
+        .accessibilityIdentifier(placement == .home ? "home.activity" : "progress.activity")
+        .modifier(ActivityHealthRefresh(health: health))
+    }
+
+    private var title: String {
+        placement == .home || health.status == .connected ? "Активность сегодня" : "Шаги и дистанция"
+    }
+
+    private var todayWithReadings: ActivityDay? {
+        guard health.status == .connected || health.status == .failure, let day = health.today,
+              day.steps != nil || day.distanceMeters != nil else { return nil }
+        return day
     }
 
     private var summary: String {
+        if let day = todayWithReadings {
+            return ActivityMetric.allCases.compactMap { metric in
+                if let value = metric.value(for: day) { return metric.formatted(value, withUnit: true) }
+                return placement == .home ? missingReading(metric) : nil
+            }.joined(separator: placement == .home ? ", " : " · ")
+        }
         switch health.status {
         case .unavailable: return "«Здоровье» недоступно на этом устройстве"
-        case .disconnected: return "Из приложения «Здоровье»"
+        case .disconnected:
+            return placement == .home ? "Шаги и дистанция из «Здоровья»" : "Из приложения «Здоровье»"
         case .loading: return "Обновление данных…"
-        case .failure where !health.hasReadings: return "Не удалось обновить данные"
-        case .connected, .failure:
-            guard let today = health.days.last(where: { Calendar.current.isDateInToday($0.date) }) else {
-                return "Пока нет данных за сегодня"
-            }
-            let values = ActivityMetric.allCases.compactMap { metric in
-                metric.value(for: today).map { metric.formatted($0, withUnit: true) }
-            }
-            if values.isEmpty {
-                return health.status == .failure ? "Не удалось обновить данные за сегодня" : "Пока нет данных за сегодня"
-            }
-            return values.joined(separator: " · ")
+        case .failure: return "Не удалось обновить данные"
+        case .connected: return "Пока нет данных за сегодня"
         }
     }
-}
 
-/// The summary and the pushed detail share one opt-in and one set of readings.
-/// Switching between them keeps an in-flight read alive. Leaving both clears it.
-@MainActor
-private final class ActivityHealthScope {
-    let health: ActivityHealthController
-    private var viewers = Set<UUID>()
-
-    init(health: ActivityHealthController) { self.health = health }
-
-    func enter(_ id: UUID, active: Bool) {
-        let isFirst = viewers.isEmpty
-        viewers.insert(id)
-        if isFirst && active { refresh() }
+    private func missingReading(_ metric: ActivityMetric) -> String {
+        if health.status == .failure { return metric == .steps ? "Шаги недоступны" : "Дистанция недоступна" }
+        return metric == .steps ? "Нет данных о шагах" : "Нет данных о дистанции"
     }
 
-    func leave(_ id: UUID) {
-        viewers.remove(id)
-        if viewers.isEmpty { health.suspend() }
+    @ViewBuilder private func homeReadings(_ day: ActivityDay) -> some View {
+        let stacked = VStack(alignment: .leading, spacing: 3) {
+            homeReading(.steps, day: day)
+            homeReading(.distance, day: day)
+        }
+        if typeSize.isAccessibilitySize {
+            stacked
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    homeReading(.steps, day: day)
+                    Text("·").foregroundStyle(TrainingStyle.secondaryText).accessibilityHidden(true)
+                    homeReading(.distance, day: day)
+                }
+                .fixedSize()
+                stacked
+            }
+        }
     }
 
-    func refresh() {
-        Task {
-            guard !viewers.isEmpty else { return }
-            await health.refresh()
+    @ViewBuilder private func homeReading(_ metric: ActivityMetric, day: ActivityDay) -> some View {
+        if let value = metric.value(for: day) {
+            Text(metric.formatted(value, withUnit: true))
+                .font(TrainingStyle.display(.title3).monospacedDigit())
+                .accessibilityIdentifier(metric == .steps ? "home.activity.steps" : "home.activity.distance")
+        } else {
+            Text(missingReading(metric)).font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
         }
     }
 }
@@ -93,24 +115,24 @@ private final class ActivityHealthScope {
 private struct ActivityHealthRefresh: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @State private var viewerID = UUID()
-    let scope: ActivityHealthScope
+    let health: ActivityHealthController
 
     func body(content: Content) -> some View {
         content
-            .onAppear { scope.enter(viewerID, active: scenePhase == .active) }
-            .onDisappear { scope.leave(viewerID) }
+            .onAppear { health.enter(viewerID, active: scenePhase == .active) }
+            .onDisappear { health.leave(viewerID) }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
-                case .active: scope.refresh()
-                case .background: scope.health.suspend()
+                case .active: health.sceneDidBecomeActive(viewerID)
+                case .background: health.sceneDidEnterBackground(viewerID)
                 default: break
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-                if scenePhase == .active { scope.refresh() }
+                if scenePhase == .active { health.visibleCalendarDidChange(viewerID) }
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
-                if scenePhase == .active { scope.refresh() }
+                if scenePhase == .active { health.visibleCalendarDidChange(viewerID) }
             }
     }
 }
@@ -119,8 +141,7 @@ private struct ActivityHealthView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedMetric: ActivityMetric?
     @State private var selectedDate: Date?
-    let scope: ActivityHealthScope
-    private var health: ActivityHealthController { scope.health }
+    let health: ActivityHealthController
 
     var body: some View {
         SportPage {
@@ -131,6 +152,7 @@ private struct ActivityHealthView: View {
                     Task { await health.connect() }
                 } label: { Text("Подключить «Здоровье»") }
                 .buttonStyle(SportPrimaryButtonStyle())
+                .accessibilityIdentifier("activity.connect")
             case .unavailable:
                 EmptyRow(title: "«Здоровье» недоступно", description: "На этом устройстве нельзя прочитать шаги и дистанцию ходьбы и бега.")
             case .loading:
@@ -155,6 +177,8 @@ private struct ActivityHealthView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("activity.detail")
         .navigationTitle("Активность")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -177,7 +201,7 @@ private struct ActivityHealthView: View {
                 }
             }
         }
-        .modifier(ActivityHealthRefresh(scope: scope))
+        .modifier(ActivityHealthRefresh(health: health))
         .refreshable { await health.refresh() }
     }
 
@@ -207,7 +231,7 @@ private struct ActivityHealthView: View {
     }
 
     private var today: some View {
-        let day = health.days.last { Calendar.current.isDateInToday($0.date) }
+        let day = health.today
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Сегодня").font(TrainingStyle.display(.title2)).accessibilityAddTraits(.isHeader)
@@ -378,5 +402,10 @@ private extension Locale {
 }
 
 private extension ActivityHealthController {
+    var today: ActivityDay? {
+        let start = Calendar.current.startOfDay(for: .now)
+        return days.last { $0.date == start }
+    }
+
     var hasReadings: Bool { days.contains { $0.steps != nil || $0.distanceMeters != nil } }
 }

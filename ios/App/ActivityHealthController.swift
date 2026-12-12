@@ -19,6 +19,9 @@ final class ActivityHealthController {
     private var optedIn: Bool
     private var needsOptOut = false
     private var ownerActive = true
+    @ObservationIgnored private var viewers: Set<UUID> = []
+    @ObservationIgnored private var sceneActive = false
+    @ObservationIgnored private var pendingSuspension: (viewerID: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private var operation: (id: UUID, task: Task<Void, Never>)?
 
     init(ownerID: String) {
@@ -33,14 +36,63 @@ final class ActivityHealthController {
         status = store == nil ? .unavailable : (consent ? .loading : .disconnected)
     }
 
+    func enter(_ viewerID: UUID, active: Bool) {
+        guard ownerActive else { return }
+        let isFirst = viewers.isEmpty
+        let isHandoff = pendingSuspension != nil
+        pendingSuspension?.task.cancel()
+        pendingSuspension = nil
+        viewers.insert(viewerID)
+        if active {
+            let becameActive = !sceneActive
+            sceneActive = true
+            if becameActive || (isFirst && (!isHandoff || calendarDaysChanged)) {
+                refreshVisible()
+            }
+        } else if isFirst {
+            sceneActive = false
+            suspend()
+        }
+    }
+
+    func leave(_ viewerID: UUID) {
+        guard viewers.remove(viewerID) != nil, viewers.isEmpty else { return }
+        // SwiftUI can deliver disappearance before appearance during a navigation handoff.
+        let task = Task { [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled, let self, self.viewers.isEmpty else { return }
+            self.pendingSuspension = nil
+            self.suspend()
+        }
+        pendingSuspension = (viewerID, task)
+    }
+
+    func sceneDidBecomeActive(_ viewerID: UUID) {
+        guard viewers.contains(viewerID), !sceneActive else { return }
+        sceneActive = true
+        refreshVisible()
+    }
+
+    func sceneDidEnterBackground(_ viewerID: UUID) {
+        guard sceneActive, viewers.contains(viewerID) || pendingSuspension?.viewerID == viewerID else { return }
+        sceneActive = false
+        pendingSuspension?.task.cancel()
+        pendingSuspension = nil
+        suspend()
+    }
+
+    func visibleCalendarDidChange(_ viewerID: UUID) {
+        guard viewers.contains(viewerID) else { return }
+        refreshVisible()
+    }
+
     func connect() async {
-        guard !needsOptOut else { return }
-        await load(requestAuthorization: !optedIn)
+        await startLoad(requestAuthorization: !optedIn)?.value
     }
 
     func refresh() async {
-        guard optedIn, !needsOptOut else { return }
-        await load(requestAuthorization: false)
+        guard optedIn else { return }
+        await startLoad(requestAuthorization: false)?.value
     }
 
     func retry() async {
@@ -62,7 +114,7 @@ final class ActivityHealthController {
         _ = ActivityHealthOptIn.remove(ownerID)
     }
 
-    func suspend() {
+    private func suspend() {
         operation?.task.cancel()
         operation = nil
         days = []
@@ -71,82 +123,90 @@ final class ActivityHealthController {
 
     func deactivateOwner() {
         ownerActive = false
+        viewers.removeAll()
+        pendingSuspension?.task.cancel()
+        pendingSuspension = nil
         suspend()
     }
 
-    private func load(requestAuthorization: Bool) async {
-        guard ownerActive, let store else { return }
-        if let operation {
-            await operation.task.value
-            return
-        }
+    private func refreshVisible() {
+        guard optedIn else { return }
+        _ = startLoad(requestAuthorization: false)
+    }
+
+    private var calendarDaysChanged: Bool {
+        guard !days.isEmpty else { return false }
+        let current = ActivityWeek(now: .now, calendar: .current)
+        return days.map(\.date) != current?.intervals.map(\.start)
+    }
+
+    private func startLoad(requestAuthorization: Bool) -> Task<Void, Never>? {
+        guard ownerActive, sceneActive, !viewers.isEmpty, !needsOptOut, let store else { return nil }
+        if let operation { return operation.task }
 
         days = []
         status = .loading
         let id = UUID()
         let task = Task { [weak self] in
-            guard let self else { return }
-            await fetch(id: id, store: store, requestAuthorization: requestAuthorization)
-        }
-        operation = (id, task)
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
-    }
+            defer {
+                if self?.operation?.id == id { self?.operation = nil }
+            }
+            let stepsType = HKQuantityType(.stepCount)
+            let distanceType = HKQuantityType(.distanceWalkingRunning)
 
-    private func fetch(id: UUID, store: HKHealthStore, requestAuthorization: Bool) async {
-        defer { if operation?.id == id { operation = nil } }
-        let stepsType = HKQuantityType(.stepCount)
-        let distanceType = HKQuantityType(.distanceWalkingRunning)
-
-        do {
-            try Task.checkCancellation()
-            if requestAuthorization {
-                try await store.requestAuthorization(toShare: [], read: [stepsType, distanceType])
-                guard operation?.id == id, !Task.isCancelled else { return }
-                guard ActivityHealthOptIn.insert(ownerID) else {
-                    status = .failure
-                    return
+            do {
+                try Task.checkCancellation()
+                if requestAuthorization {
+                    try await store.requestAuthorization(toShare: [], read: [stepsType, distanceType])
+                    guard let self, self.acceptsResult(id) else { return }
+                    guard ActivityHealthOptIn.insert(self.ownerID) else {
+                        self.status = .failure
+                        return
+                    }
+                    self.optedIn = true
                 }
-                optedIn = true
-            }
-        } catch {
-            guard operation?.id == id, !Task.isCancelled else { return }
-            switch (error as? HKError)?.code {
-            case .errorUserCanceled:
-                status = .disconnected
-            case .errorHealthDataUnavailable, .errorHealthDataRestricted:
-                status = .unavailable
-            default:
-                status = .failure
-            }
-            return
-        }
-
-        while operation?.id == id, !Task.isCancelled, optedIn {
-            let calendar = Calendar.current
-            guard let week = ActivityWeek(now: .now, calendar: calendar) else {
-                status = .failure
+            } catch {
+                guard let self, self.acceptsResult(id) else { return }
+                switch (error as? HKError)?.code {
+                case .errorUserCanceled:
+                    self.status = .disconnected
+                case .errorHealthDataUnavailable, .errorHealthDataRestricted:
+                    self.status = .unavailable
+                default:
+                    self.status = .failure
+                }
                 return
             }
-            async let steps = Self.read(stepsType, unit: .count(), week: week, calendar: calendar, store: store)
-            async let distance = Self.read(distanceType, unit: .meter(), week: week, calendar: calendar, store: store)
-            let (stepResult, distanceResult) = await (steps, distance)
-            guard operation?.id == id, !Task.isCancelled else { return }
-            // A request can cross midnight or finish after a time-zone change.
-            guard ActivityWeek(now: .now, calendar: .current) == week else { continue }
-            days = week.days(steps: stepResult.totals, distanceMeters: distanceResult.totals)
-            if stepResult.state == .unavailable && distanceResult.state == .unavailable {
-                status = .unavailable
-            } else if stepResult.state == .failure || distanceResult.state == .failure {
-                status = .failure
-            } else {
-                status = .connected
+
+            while self?.acceptsResult(id) == true, self?.optedIn == true {
+                let calendar = Calendar.current
+                guard let week = ActivityWeek(now: .now, calendar: calendar) else {
+                    self?.status = .failure
+                    return
+                }
+                async let steps = Self.read(stepsType, unit: .count(), week: week, calendar: calendar, store: store)
+                async let distance = Self.read(distanceType, unit: .meter(), week: week, calendar: calendar, store: store)
+                let (stepResult, distanceResult) = await (steps, distance)
+                guard let self, self.acceptsResult(id) else { return }
+                // A request can cross midnight or finish after a time-zone change.
+                guard ActivityWeek(now: .now, calendar: .current) == week else { continue }
+                self.days = week.days(steps: stepResult.totals, distanceMeters: distanceResult.totals)
+                if stepResult.state == .unavailable && distanceResult.state == .unavailable {
+                    self.status = .unavailable
+                } else if stepResult.state == .failure || distanceResult.state == .failure {
+                    self.status = .failure
+                } else {
+                    self.status = .connected
+                }
+                return
             }
-            return
         }
+        operation = (id, task)
+        return task
+    }
+
+    private func acceptsResult(_ id: UUID) -> Bool {
+        operation?.id == id && !Task.isCancelled
     }
 
     private struct MetricRead: Sendable {
