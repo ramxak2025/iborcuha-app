@@ -10,6 +10,7 @@ export interface TournamentDetails {
   facts: TournamentFact[];
   registrationURL: string | null;
   registrationEndsOn: string | null;
+  posterURL?: string;
 }
 
 export interface TournamentCandidate {

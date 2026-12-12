@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
@@ -34,8 +35,8 @@ test("ACBJJ imports the two athlete events and skips the ticket show", () => {
   ]);
   assert.ok(items.every(item => item.location === "Dubai, Hamdan Sports Complex" && item.sourceURL.startsWith("https://acbjj.com/athletes/")));
   assert.deepEqual(items.map(item => [item.posterURL, item.posterThumbnailURL]), [
-    ["https://acbjj.com/acbjj24/world-1920.webp", "https://acbjj.com/acbjj24/world-640.webp"],
-    ["https://acbjj.com/acbjj24/supercup-1920.webp", "https://acbjj.com/acbjj24/supercup-640.webp"],
+    ["https://acbjj.com/acbjj24/world-1920.webp", "https://acbjj.com/acbjj24/world-1080.webp"],
+    ["https://acbjj.com/acbjj24/supercup-1920.webp", "https://acbjj.com/acbjj24/supercup-1080.webp"],
   ]);
   assert.equal(parseACBJJPage(html.replace('alt="WORLD OPEN CHAMPIONSHIP · 11–14 DECEMBER 2026 · Hamdan Sports Complex"',
     'alt="Hamdan Sports Complex"')).items[0]?.posterURL, undefined);
@@ -69,6 +70,28 @@ test("Shaka recognizes supported matches, fact fields and explicit cancellations
   assert.ok(parseShakaPage(html.replace("shakasports_wide.jpg", "rsz_1796648131_афиша №2.jpg")).items.every(item => item.posterURL === undefined));
   assert.ok(page.items.every(item => item.location === "г. Омск & область"));
   assert.throws(() => parseShakaPage("<main>Service unavailable</main>"), /Unrecognized/);
+});
+
+test("publisher poster markup keeps the largest advertised version of the same art", () => {
+  const shaka = `<h1 class="section-title">BJJ / Grappling / Wrestling</h1><main class="card-list">
+    <article class="card"><h6 class="card-title"><a href="/event/2">Кубок по грэпплингу</a></h6>
+    <div class="card-date">12 Декабря 2026</div>
+    <div class="card-thumb"><a href="./images/1796648131_event.jpg"><picture>
+      <source srcset="/images/1796648131_unrelated.webp 3840w">
+      <img src="/images/rsz_1796648131_event.jpg" data-original="https://elsewhere.invalid/images/1796648131_event.jpg">
+    </picture></a></div></article></main>`;
+  const { posterURL, posterThumbnailURL } = parseShakaPage(shaka).items[0]!;
+  assert.equal(posterURL, "https://shakasports.com/images/1796648131_event.jpg");
+  assert.equal(posterThumbnailURL, "https://shakasports.com/images/rsz_1796648131_event.jpg");
+
+  const acbjj = `<section class="fight-program"><div class="program-events">${acbjjCard("36388", "world",
+    "WORLD OPEN CHAMPIONSHIP", "11–14 DECEMBER 2026")}</div></section>`
+    .replace('<img class="evt-img"', '<picture><source srcset="acbjj24/world-2160.png 2160w, acbjj24/show-3240.png 3240w"><img class="evt-img"')
+    .replace('Hamdan Sports Complex"></div>', 'Hamdan Sports Complex"></picture></div>');
+  assert.equal(parseACBJJPage(acbjj).items[0]?.posterURL, "https://acbjj.com/acbjj24/world-2160.png");
+  assert.equal(parseACBJJPage(acbjj).items[0]?.posterThumbnailURL, "https://acbjj.com/acbjj24/world-1080.webp");
+  assert.equal(parseACBJJPage(acbjj.replace('src="acbjj24/world-1080.webp"', 'src="acbjj24/world-3840.webp"'))
+    .items[0]?.posterURL, "https://acbjj.com/acbjj24/world-3840.webp");
 });
 
 const shakaEventDetail = (id: string, title: string) => `<a href="/event/${id}/lang/en">English</a>
@@ -147,10 +170,37 @@ test("PostgreSQL tournament sync retains the last valid data and serves a filter
   let app: FastifyInstance | undefined;
   const timezone = "Europe/Moscow";
   try {
+    const dir = new URL("../../migrations/", import.meta.url);
+    await db.query(`CREATE TABLE schema_migrations (
+      name text PRIMARY KEY, digest text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
+    for (const name of (await readdir(dir)).filter(name => /^00[1-7]_.*\.sql$/.test(name)).sort()) {
+      const sql = await readFile(new URL(name, dir), "utf8");
+      await db.query(sql);
+      await db.query("INSERT INTO schema_migrations (name,digest) VALUES ($1,$2)", [name, digest(sql)]);
+    }
+    const legacyPoster = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg==", "base64");
+    const legacyID = `shaka:${digest("legacy")}`;
+    const legacySource = "https://shakasports.com/images/rsz_1796648131_legacy.png";
+    // Reuse the INSERT and conflict target issued by the deployed 007 worker.
+    const saveLegacy = (version: string, content: Buffer) => db.query(`INSERT INTO tournament_poster_cache
+      (tournament_id,source_url,version,content_type,content) VALUES ($1,$2,$3,'image/png',$4)
+      ON CONFLICT (tournament_id) DO UPDATE SET source_url=EXCLUDED.source_url,version=EXCLUDED.version,
+        content_type=EXCLUDED.content_type,content=EXCLUDED.content`, [legacyID, legacySource, version, content]);
+    const version = createHash("sha256").update(legacyPoster).digest("hex");
+    await db.query(`INSERT INTO tournaments (id,source_id,source_key,title,sports,starts_on,source_url,poster_url)
+      VALUES ($1,'shaka','555','Migration fixture',ARRAY['bjj'],'2090-12-20','https://shakasports.com/event/555',$2)`,
+    [legacyID, legacySource]);
+    await saveLegacy(version, legacyPoster);
     await migrate(db);
+    await saveLegacy(randomBytes(32).toString("hex"), legacyPoster);
     app = await buildApp({ databaseUrl: url.href, environment: "test", secret: randomBytes(32),
       host: "127.0.0.1", port: 0, businessTimeZone: timezone, publicOrigin: new URL("https://example.invalid") }, db);
     const endpoint = "/api/v1/tournaments";
+    const migratedPoster = await app.inject({ url: `${endpoint}/${encodeURIComponent(legacyID)}/poster/${version}` });
+    assert.equal(migratedPoster.statusCode, 200);
+    assert.deepEqual(migratedPoster.rawPayload, legacyPoster);
+    assert.equal(migratedPoster.headers.etag, `"${version}"`);
+    await db.query("DELETE FROM tournaments WHERE id=$1", [legacyID]);
     assert.equal((await app.inject({ url: endpoint })).statusCode, 401);
     const password = "calendar-test-password";
     await db.query(`INSERT INTO accounts (email,password_hash,name,is_coach,verified_at) VALUES
@@ -238,9 +288,13 @@ test("PostgreSQL tournament sync retains the last valid data and serves a filter
       sourceURL: `https://shakasports.com/event/${sourceKey}`, facts: [{ label: "Формат", value: "Gi" }],
       posterURL: `https://shakasports.com/images/rsz_1796648131_${sourceKey}.png`,
     });
-    await db.query("UPDATE tournament_sources SET next_attempt_at=now() WHERE id='shaka'");
-    await synchronizeTournaments(db, { ...options, sources: [{ ...mirror, linkHosts: ["shakasports.com"],
-      load: async () => ({ items: [fixture("1765"), fixture("2306")] }) }] });
+    const shakaFixture = { ...mirror, linkHosts: ["shakasports.com"],
+      load: async () => ({ items: [fixture("1765"), fixture("2306")] }) };
+    const syncShakaFixture = async () => {
+      await db.query("UPDATE tournament_sources SET next_attempt_at=now() WHERE id='shaka'");
+      await synchronizeTournaments(db, { ...options, sources: [shakaFixture] });
+    };
+    await syncShakaFixture();
     const id = `shaka:${digest("2306")}`;
     const initialDetail = await readDetail(id, tokens[1]!);
     assert.deepEqual(initialDetail.facts, [{ label: "Формат", value: "Gi" }]);
@@ -270,12 +324,48 @@ test("PostgreSQL tournament sync retains the last valid data and serves a filter
     assert.match(String(response.headers["cache-control"]), /^public,.*immutable/);
     assert.deepEqual(response.rawPayload, image);
     assert.equal((await app.inject({ url: asset.pathname, headers: { "if-none-match": String(response.headers.etag) } })).statusCode, 304);
-    await db.query("UPDATE tournaments SET poster_url=$2 WHERE id=$1", [id, "https://shakasports.com/images/rsz_1796648131_replaced.jpg"]);
-    assert.equal((await app.inject({ url: asset.pathname })).statusCode, 404);
+    const original = fixture("2306").posterURL!.replace("/rsz_", "/");
     await refreshShakaDetail(db, async url => {
       assert.equal(url, "https://shakasports.com/event/2306");
-      return shakaEventDetail("2306", "Турнир 2306");
+      return shakaEventDetail("2306", "Турнир 2306").replace('<div class="section-body">',
+        `<a href="${original}"><img src="${fixture("2306").posterURL}"></a><div class="section-body">`);
     }, today, options.signal);
+    await syncShakaFixture();
+    const verifyPosterURLs = async (expectedOriginal: string) => {
+      const feed = (await read()).items.find((event: { id: string }) => event.id === id);
+      const detail = (await readDetail(id)).event;
+      for (const event of [feed, detail]) {
+        assert.equal(event.posterURL, expectedOriginal);
+        assert.equal(event.posterThumbnailURL, asset.href);
+      }
+    };
+    await verifyPosterURLs(original);
+    const originalFixture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEElEQVR4nGP4z8DwH4QZYAwAR8oH+dYOMJAAAAAASUVORK5CYII=", "base64");
+    const readOriginal = (response: Response) => createTournamentPageReader("https://shakasports.com/bjj", options.signal, async target => {
+      if (String(target).endsWith("/robots.txt")) return new Response("User-agent: *\n");
+      assert.equal(String(target), original);
+      return response;
+    }, { minimumDelay: 0 });
+    await assert.rejects(refreshShakaPoster(db, readOriginal(new Response(null, { status: 404 })), today, options.signal), /HTTP 404/);
+    await verifyPosterURLs(original);
+    await db.query("UPDATE tournaments SET poster_next_attempt_at=now() WHERE id=$1", [id]);
+    const oversizedImage = Buffer.from(originalFixture);
+    oversizedImage.writeUInt32BE(12_000, 16);
+    await assert.rejects(refreshShakaPoster(db, readOriginal(new Response(oversizedImage, { headers: { "content-type": "image/png" } })),
+      today, options.signal), /excessive dimensions/);
+    await db.query("UPDATE tournaments SET poster_next_attempt_at=now() WHERE id=$1", [id]);
+    await refreshShakaPoster(db, readOriginal(new Response(originalFixture, { headers: { "content-type": "image/png" } })),
+      today, options.signal);
+    const upgraded = (await readDetail(id)).event;
+    const originalAsset = new URL(upgraded.posterURL);
+    assert.equal(originalAsset.origin, asset.origin);
+    assert.notEqual(originalAsset.href, asset.href);
+    await verifyPosterURLs(originalAsset.href);
+    assert.deepEqual((await app.inject({ url: originalAsset.pathname })).rawPayload, originalFixture);
+    assert.deepEqual((await app.inject({ url: asset.pathname })).rawPayload, image);
+    await db.query("UPDATE tournaments SET poster_thumbnail_url=NULL WHERE id=$1", [id]);
+    await db.query("UPDATE tournaments SET poster_url=$2 WHERE id=$1", [id, "https://shakasports.com/images/rsz_1796648131_replaced.jpg"]);
+    assert.equal((await app.inject({ url: asset.pathname })).statusCode, 404);
     const enriched = await readDetail(id);
     assert.equal(enriched.registrationURL, "https://shakasports.com/reg/2306");
     assert.ok(enriched.facts.some((fact: { value: string }) => fact.value === "Gi · No-Gi"));

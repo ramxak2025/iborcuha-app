@@ -1,6 +1,7 @@
-import { load } from "cheerio/slim";
+import { load, type Cheerio, type CheerioAPI } from "cheerio/slim";
+import type { AnyNode } from "domhandler";
 import { date } from "./http.js";
-import { acbjjPosters, shakaPosterURL } from "./tournament-posters.js";
+import { acbjjPosters, shakaPosterIdentity, shakaPosters, shakaPosterURL } from "./tournament-posters.js";
 import { tournamentFact, type SportID, type TournamentCandidate, type TournamentDetails, type TournamentPage } from "./tournament-types.js";
 
 const englishMonths = "january february march april may june july august september october november december".split(" ");
@@ -70,6 +71,18 @@ function shakaSports(title: string): SportID[] {
   return sports;
 }
 
+function posterMarkup($: CheerioAPI, image: Cheerio<AnyNode>) {
+  const sources = image.parent("picture").children("source").toArray();
+  return {
+    displayed: [image.attr("src"), image.attr("data-src"), image.attr("data-lazy-src")],
+    linked: [image.closest("a[href]").attr("href"), ...["data-original", "data-full", "data-fullsize", "data-large", "data-zoom-image"]
+      .map(attribute => image.attr(attribute))],
+    srcsets: [image.attr("srcset"), image.attr("data-srcset"), ...sources.flatMap(source => [
+      $(source).attr("srcset"), $(source).attr("data-srcset"),
+    ])],
+  };
+}
+
 function shakaEventId(href: string | undefined) {
   const url = href && URL.parse(href, "https://shakasports.com/bjj");
   if (!url || !["https://shakasports.com", "https://www.shakasports.com"].includes(url.origin)) return;
@@ -87,17 +100,21 @@ export function parseShakaPage(html: string): TournamentPage {
   const items = new Map<string, TournamentCandidate>();
   const cancelled = new Set<string>();
   const posterOwners = new Map<string, Set<string>>();
-  const cardPosters = new Map<string, string>();
+  const cardPosters = new Map<string, ReturnType<typeof shakaPosters>>();
   for (const card of cards) {
     const item = $(card);
     const id = shakaEventId(item.find(".card-title a[href]").first().attr("href"));
-    const image = item.find(".card-thumb > a[href] > img").first();
-    const poster = shakaPosterURL(image.attr("src"));
-    if (!id || !poster || shakaEventId(image.parent().attr("href")) !== id) continue;
-    const owners = posterOwners.get(poster) ?? new Set<string>();
+    const image = item.find(".card-thumb > img, .card-thumb > picture > img, .card-thumb > a[href] > img, .card-thumb > a[href] > picture > img").first();
+    if (!id || !image.length) continue;
+    const link = image.closest("a[href]").attr("href");
+    if (link && shakaEventId(link) !== id && !shakaPosterURL(link)) continue;
+    const posters = shakaPosters(posterMarkup($, image), "https://shakasports.com/bjj");
+    if (!posters.posterURL || (shakaEventId(link) !== id && shakaPosterIdentity(shakaPosterURL(link) ?? posters.posterURL) !== shakaPosterIdentity(posters.posterURL))) continue;
+    const identity = shakaPosterIdentity(posters.posterURL);
+    const owners = posterOwners.get(identity) ?? new Set<string>();
     owners.add(id);
-    posterOwners.set(poster, owners);
-    cardPosters.set(id, poster);
+    posterOwners.set(identity, owners);
+    cardPosters.set(id, posters);
   }
   let classified = 0;
   let undated = 0;
@@ -139,13 +156,13 @@ export function parseShakaPage(html: string): TournamentPage {
     const poster = cardPosters.get(id);
     if (!items.has(id)) items.set(id, { sourceKey: id, title, sports, ...dates, location: location || null,
       sourceURL: `https://shakasports.com/event/${id}`, organizer: null, ...(facts.length ? { facts } : {}),
-      ...(poster && posterOwners.get(poster)?.size === 1 ? { posterURL: poster } : {}) });
+      ...(poster?.posterURL && posterOwners.get(shakaPosterIdentity(poster.posterURL))?.size === 1 ? poster : {}) });
   }
   if (undated * 2 > classified) throw new Error("Dates missing from Shaka event listing");
   return { items: [...items.values()].filter(item => !cancelled.has(item.sourceKey)), cancelledKeys: [...cancelled] };
 }
 
-export function parseShakaDetail(html: string, event: Pick<TournamentCandidate, "sourceKey" | "title" | "startsOn">): TournamentDetails {
+export function parseShakaDetail(html: string, event: Pick<TournamentCandidate, "sourceKey" | "title" | "startsOn" | "posterURL">): TournamentDetails {
   const $ = load(html);
   const widget = $(".single .widget.info").first();
   const info = $(".single .section-body").first();
@@ -189,7 +206,19 @@ export function parseShakaDetail(html: string, event: Pick<TournamentCandidate, 
   const registrationURL = explicitlyClosed ? null : shakaRegistrationLink(widget.find("a:has(.register_btn)[href]").toArray().map(link => ({
     href: $(link).attr("href")!, text: clean($(link).text()),
   })), event.sourceKey);
-  return { facts, registrationURL, registrationEndsOn: cutoffDay ?? null };
+  const pageURL = `https://shakasports.com/event/${event.sourceKey}`;
+  const listedPoster = shakaPosterURL(event.posterURL);
+  let posterURL: string | undefined;
+  if (listedPoster) {
+    const markup = $(".single img").toArray().map(image => posterMarkup($, $(image)));
+    const posters = shakaPosters({
+      displayed: [listedPoster, ...markup.flatMap(image => image.displayed)],
+      linked: [$('meta[property="og:image"]').attr("content"), ...markup.flatMap(image => image.linked)],
+      srcsets: markup.flatMap(image => image.srcsets),
+    }, pageURL);
+    if (posters.posterURL !== listedPoster) posterURL = posters.posterURL;
+  }
+  return { facts, registrationURL, registrationEndsOn: cutoffDay ?? null, ...(posterURL ? { posterURL } : {}) };
 }
 
 function shakaRegistrationLink(links: { href: string; text: string }[], sourceKey: string) {
@@ -229,7 +258,7 @@ export function parseACBJJPage(html: string): TournamentPage {
     const artDays = dateSpan(alt);
     const hasEventArt = alt.toLowerCase().includes(title.toLowerCase()) &&
       artDays?.startsOn === dates.startsOn && artDays.endsOn === dates.endsOn;
-    const posters = hasEventArt ? acbjjPosters(art.attr("src"), art.attr("srcset")) : {};
+    const posters = hasEventArt ? acbjjPosters(posterMarkup($, art)) : {};
     const normalizedFormat = [giFormat(formats), /\bBATTLE\b/i.test(formats) ? "Battle" : ""].filter(Boolean).join(" · ");
     const days = card.find(".schedule-day").toArray().map(day => ({
       date: $(day).find("time[datetime]").attr("datetime")!,

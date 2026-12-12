@@ -42,15 +42,56 @@ async function boundedResponseText(response: Response, maxBytes: number) {
   return new TextDecoder(encoding, { fatal: true }).decode(await boundedResponseBytes(response, maxBytes));
 }
 
-export const tournamentPosterMaxBytes = 1_000_000;
+const tournamentPosterMaxBytes = 6 * 1024 * 1024;
 
-function rasterType(data: Buffer) {
-  if (data.length < 12) return;
-  if (data[0] === 255 && data[1] === 216 && data[2] === 255 && data.at(-2) === 255 && data.at(-1) === 217) return "image/jpeg";
-  if (data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
-  if (data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP" && data.readUInt32LE(4) + 8 === data.length) {
-    return "image/webp";
+function jpegDimensions(data: Buffer) {
+  if (data[0] !== 255 || data[1] !== 216 || data.at(-2) !== 255 || data.at(-1) !== 217) return;
+  let offset = 2;
+  while (offset + 3 < data.length && data[offset++] === 255) {
+    // JPEG permits fill bytes between marker segments.
+    while (data[offset] === 255) offset++;
+    if (offset + 2 >= data.length) return;
+    const marker = data[offset++]!;
+    const length = data.readUInt16BE(offset);
+    if (marker === 0xda || marker === 0xd9 || length < 2 || offset + length > data.length) return;
+    if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker) && length >= 8) {
+      return [data.readUInt16BE(offset + 5), data.readUInt16BE(offset + 3)] as const;
+    }
+    offset += length;
   }
+}
+
+function webpDimensions(data: Buffer) {
+  if (data.length < 25 || data.readUInt32LE(4) + 8 !== data.length || data.toString("ascii", 8, 12) !== "WEBP") return;
+  const length = data.readUInt32LE(16);
+  if (20 + length + (length % 2) > data.length) return;
+  switch (data.toString("ascii", 12, 16)) {
+    case "VP8X":
+      if (length === 10) return [1 + data.readUIntLE(24, 3), 1 + data.readUIntLE(27, 3)] as const;
+      break;
+    case "VP8L":
+      if (length >= 5 && data[20] === 0x2f) {
+        const dimensions = data.readUInt32LE(21);
+        return [(dimensions & 0x3fff) + 1, (dimensions >>> 14 & 0x3fff) + 1] as const;
+      }
+      break;
+    case "VP8 ":
+      if (length >= 10 && data.readUIntBE(23, 3) === 0x9d012a) {
+        return [data.readUInt16LE(26) & 0x3fff, data.readUInt16LE(28) & 0x3fff] as const;
+      }
+      break;
+  }
+}
+
+function rasterMetadata(data: Buffer) {
+  if (data.length < 12) return;
+  if (data[0] === 255 && data[1] === 216) return { type: "image/jpeg", dimensions: jpegDimensions(data) };
+  if (data.length >= 45 && data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" &&
+      data.readUInt32BE(8) === 13 && data.toString("ascii", 12, 16) === "IHDR" &&
+      data.subarray(-12, -4).toString("hex") === "0000000049454e44") {
+    return { type: "image/png", dimensions: [data.readUInt32BE(16), data.readUInt32BE(20)] as const };
+  }
+  if (data.toString("ascii", 0, 4) === "RIFF") return { type: "image/webp", dimensions: webpDimensions(data) };
 }
 
 export function createTournamentPageReader(entryURL: string, signal: AbortSignal, request: typeof fetch = fetch, options: {
@@ -143,9 +184,13 @@ export function createTournamentPageReader(entryURL: string, signal: AbortSignal
       throw new TournamentFetchError("Unexpected source image content type");
     }
     const content = await boundedResponseBytes(response, tournamentPosterMaxBytes);
-    const contentType = rasterType(content);
-    if (!contentType || contentType !== declaredType) throw new TournamentFetchError("Unexpected source image bytes");
-    return { content, contentType };
+    const metadata = rasterMetadata(content);
+    if (metadata?.type !== declaredType || !metadata?.dimensions) throw new TournamentFetchError("Unexpected source image bytes");
+    const [width, height] = metadata.dimensions;
+    if (width < 1 || height < 1 || width > 10_000 || height > 10_000 || width * height > 24_000_000) {
+      throw new TournamentFetchError("Source image has excessive dimensions");
+    }
+    return { content, contentType: metadata.type };
   }
 
   return Object.assign(readPage, { readPoster });

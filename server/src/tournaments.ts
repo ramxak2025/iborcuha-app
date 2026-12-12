@@ -6,7 +6,7 @@ import { digest } from "./crypto.js";
 import { one, type Pool, transaction } from "./db.js";
 import { date, missing, requireRow } from "./http.js";
 import { createTournamentPageReader, TournamentFetchError } from "./tournament-fetch.js";
-import { tournamentPosterURL } from "./tournament-posters.js";
+import { acbjjPosterURL, shakaPosterURL } from "./tournament-posters.js";
 import { deferShakaRequests, refreshShakaDetail, refreshShakaPoster, shakaPageReader } from "./tournament-shaka.js";
 import { tournamentSources } from "./tournament-sources.js";
 import { normalizeTournamentFactValue, tournamentSports, type ReadTournamentPage, type TournamentFact, type TournamentPage, type TournamentSource } from "./tournament-types.js";
@@ -29,12 +29,15 @@ const candidate = z.object({
 }).refine(row => !row.startsOn.startsWith("0000") && (row.endsOn === null || row.endsOn >= row.startsOn));
 
 const tournamentId = /^[a-z][a-z0-9-]{0,40}:[a-f0-9]{64}$/;
-const savedPoster = "LEFT JOIN tournament_poster_cache poster ON poster.tournament_id=t.id AND poster.source_url=t.poster_url";
+const savedPosters = `LEFT JOIN tournament_poster_variants poster ON poster.tournament_id=t.id AND poster.source_url=t.poster_url
+  LEFT JOIN tournament_poster_variants thumbnail ON thumbnail.tournament_id=t.id AND thumbnail.source_url=t.poster_thumbnail_url`;
+
 function tournamentFields(posterBase: string) {
+  const cached = `${posterBase}::text || replace(t.id,':','%3A') || '/poster/' || `;
   return `t.id,t.title,t.sports,t.starts_on::text AS "startsOn",t.ends_on::text AS "endsOn",t.location,
           s.name AS "sourceName",t.source_url AS "sourceURL",t.organizer,
-          COALESCE(${posterBase}::text || replace(t.id,':','%3A') || '/poster/' || poster.version,t.poster_url) AS "posterURL",
-          CASE WHEN poster.version IS NULL THEN t.poster_thumbnail_url END AS "posterThumbnailURL"`;
+          COALESCE(${cached}poster.version,t.poster_url) AS "posterURL",
+          COALESCE(${cached}thumbnail.version,t.poster_thumbnail_url) AS "posterThumbnailURL"`;
 }
 
 function verifiedLink(raw: string, hosts: readonly string[]) {
@@ -55,9 +58,10 @@ function verifiedPage(source: TournamentSource, page: TournamentPage) {
     const item = candidate.parse(raw);
     item.sourceURL = verifiedLink(item.sourceURL, source.linkHosts);
     if (item.registrationURL) item.registrationURL = verifiedLink(item.registrationURL, source.linkHosts);
-    item.posterURL = tournamentPosterURL(item.posterURL, source.entryURL, source.linkHosts, /^\//);
-    item.posterThumbnailURL = item.posterURL
-      ? tournamentPosterURL(item.posterThumbnailURL, source.entryURL, source.linkHosts, /^\//) : undefined;
+    const verifyPoster = source.id === "shaka" ? shakaPosterURL : source.id === "acbjj" ? acbjjPosterURL : undefined;
+    item.posterURL = verifyPoster?.(item.posterURL);
+    item.posterThumbnailURL = item.posterURL ? verifyPoster?.(item.posterThumbnailURL) : undefined;
+    if (item.posterURL === item.posterThumbnailURL) item.posterThumbnailURL = undefined;
     const previous = items.get(item.sourceKey);
     if (previous && JSON.stringify(previous) !== JSON.stringify(item)) throw new Error("Conflicting tournament records");
     items.set(item.sourceKey, item);
@@ -78,6 +82,8 @@ async function syncSource(pool: Pool, source: TournamentSource, today: string, s
   try {
     const page = verifiedPage(source, await source.load(read, today));
     signal.throwIfAborted();
+    const keepDetailPoster = `tournaments.source_id='shaka' AND EXCLUDED.poster_thumbnail_url IS NULL
+      AND tournaments.poster_thumbnail_url=EXCLUDED.poster_url`;
     await transaction(pool, async db => {
       const current = await one(db, "SELECT id FROM tournament_sources WHERE id=$1 AND attempt_id=$2 FOR UPDATE",
         [source.id, attempt]);
@@ -92,9 +98,13 @@ async function syncSource(pool: Pool, source: TournamentSource, today: string, s
         ON CONFLICT (source_id,source_key) DO UPDATE SET title=EXCLUDED.title,sports=EXCLUDED.sports,
           starts_on=EXCLUDED.starts_on,ends_on=EXCLUDED.ends_on,location=EXCLUDED.location,
           source_url=EXCLUDED.source_url,organizer=EXCLUDED.organizer,facts=EXCLUDED.facts,registration_url=EXCLUDED.registration_url,
-          poster_url=EXCLUDED.poster_url,poster_thumbnail_url=EXCLUDED.poster_thumbnail_url,
-          poster_next_attempt_at=CASE WHEN tournaments.poster_url IS DISTINCT FROM EXCLUDED.poster_url
-            THEN now() ELSE tournaments.poster_next_attempt_at END,
+          poster_url=CASE WHEN ${keepDetailPoster} THEN tournaments.poster_url ELSE EXCLUDED.poster_url END,
+          poster_thumbnail_url=CASE WHEN ${keepDetailPoster} THEN tournaments.poster_thumbnail_url ELSE EXCLUDED.poster_thumbnail_url END,
+          poster_next_attempt_at=CASE WHEN ${keepDetailPoster} OR tournaments.poster_url IS NOT DISTINCT FROM EXCLUDED.poster_url
+            THEN tournaments.poster_next_attempt_at ELSE now() END,
+          poster_thumbnail_next_attempt_at=CASE WHEN ${keepDetailPoster}
+            OR tournaments.poster_thumbnail_url IS NOT DISTINCT FROM EXCLUDED.poster_thumbnail_url
+            THEN tournaments.poster_thumbnail_next_attempt_at ELSE now() END,
           detail_checked_at=CASE WHEN (tournaments.starts_on,tournaments.ends_on) IS DISTINCT FROM (EXCLUDED.starts_on,EXCLUDED.ends_on)
             THEN NULL ELSE tournaments.detail_checked_at END,
           detail_next_attempt_at=CASE WHEN (tournaments.starts_on,tournaments.ends_on) IS DISTINCT FROM (EXCLUDED.starts_on,EXCLUDED.ends_on)
@@ -103,8 +113,9 @@ async function syncSource(pool: Pool, source: TournamentSource, today: string, s
       })))]);
       // Some official calendars paginate or remove entries after registration closes. Only explicit cancellations override a stored event.
       await db.query("DELETE FROM tournaments WHERE source_id=$1 AND source_key=ANY($2::text[])", [source.id, page.cancelledKeys]);
-      if (shaka) await db.query(`DELETE FROM tournament_poster_cache p USING tournaments t WHERE t.id=p.tournament_id
-        AND t.source_id=$1 AND (t.poster_url IS DISTINCT FROM p.source_url OR COALESCE(t.ends_on,t.starts_on)<$2::date)`, [source.id, today]);
+      if (shaka) await db.query(`DELETE FROM tournament_poster_variants p USING tournaments t WHERE t.id=p.tournament_id
+        AND t.source_id=$1 AND (p.source_url IS DISTINCT FROM t.poster_url AND p.source_url IS DISTINCT FROM t.poster_thumbnail_url
+          OR COALESCE(t.ends_on,t.starts_on)<$2::date)`, [source.id, today]);
       await db.query(`UPDATE tournament_sources SET attempt_id=NULL,last_success_at=now(),last_attempt_failed=false,
         next_attempt_at=now()+$2*interval '1 second' WHERE id=$1`, [source.id, refreshIntervalSeconds]);
     });
@@ -169,7 +180,7 @@ export function registerTournaments(app: FastifyInstance, pool: Pool, config: Co
         SELECT ${tournamentFields("$3")},
           row_number() OVER (PARTITION BY t.source_url,lower(t.title),t.sports,t.starts_on,t.ends_on,lower(t.location)
             ORDER BY t.created_at,t.id) AS duplicate_rank
-        FROM tournaments t JOIN tournament_sources s ON s.id=t.source_id ${savedPoster}
+        FROM tournaments t JOIN tournament_sources s ON s.id=t.source_id ${savedPosters}
         WHERE COALESCE(t.ends_on,t.starts_on)>=(CURRENT_TIMESTAMP AT TIME ZONE $1::text)::date
       ), items AS (
         SELECT id,title,sports,"startsOn","endsOn",location,"sourceName","sourceURL",organizer,"posterURL","posterThumbnailURL"
@@ -189,13 +200,14 @@ export function registerTournaments(app: FastifyInstance, pool: Pool, config: Co
     const detail = requireRow(await one<{ event: object; facts: TournamentFact[]; enriched: TournamentFact[] | null; registrationURL: string | null }>(pool,
       `WITH active AS (
         SELECT t.source_id,to_jsonb(event) AS event,t.facts,t.detail_checked_at IS NULL AS needs_details,
-          t.poster_url IS NOT NULL AND poster.version IS NULL AS needs_poster,
+          (t.poster_url IS NOT NULL AND poster.version IS NULL
+            OR t.poster_thumbnail_url IS NOT NULL AND thumbnail.version IS NULL) AS needs_poster,
           CASE WHEN t.detail_checked_at IS NOT NULL THEN t.detail_facts END AS enriched,
           CASE WHEN s.last_attempt_failed OR s.last_success_at IS NULL OR s.last_success_at<now()-$3*interval '1 second' THEN NULL
             WHEN t.source_id='shaka' THEN CASE WHEN t.detail_checked_at>now()-interval '8 hours'
               AND (t.detail_registration_ends_on IS NULL OR t.detail_registration_ends_on>local.today) THEN t.detail_registration_url END
             ELSE t.registration_url END AS "registrationURL"
-        FROM tournaments t JOIN tournament_sources s ON s.id=t.source_id ${savedPoster}
+        FROM tournaments t JOIN tournament_sources s ON s.id=t.source_id ${savedPosters}
         CROSS JOIN LATERAL (SELECT ${tournamentFields("$4")}) event
         CROSS JOIN LATERAL (SELECT (CURRENT_TIMESTAMP AT TIME ZONE $2::text)::date AS today) local
         WHERE t.id=$1 AND COALESCE(t.ends_on,t.starts_on)>=local.today
@@ -218,9 +230,10 @@ export function registerTournaments(app: FastifyInstance, pool: Pool, config: Co
       .some(tag => [etag, `W/${etag}`, "*"].includes(tag.trim()));
     const asset = requireRow(await one<{ content_type: string; content: Buffer | null }>(pool, `SELECT p.content_type,
       CASE WHEN $4::boolean THEN NULL ELSE p.content END AS content
-      FROM tournament_poster_cache p JOIN tournaments t ON t.id=p.tournament_id AND t.poster_url=p.source_url
+      FROM tournament_poster_variants p JOIN tournaments t ON t.id=p.tournament_id
+        AND p.source_url IN (t.poster_url,t.poster_thumbnail_url)
       WHERE p.tournament_id=$1 AND p.version=$2 AND t.source_id='shaka'
-        AND COALESCE(t.ends_on,t.starts_on)>=(CURRENT_TIMESTAMP AT TIME ZONE $3::text)::date`, [id, version, timezone, matches]));
+        AND COALESCE(t.ends_on,t.starts_on)>=(CURRENT_TIMESTAMP AT TIME ZONE $3::text)::date LIMIT 1`, [id, version, timezone, matches]));
     reply.header("Cache-Control", "public, max-age=86400, immutable").header("ETag", etag);
     return matches ? reply.code(304).send() : reply.type(asset.content_type).send(asset.content);
   });
