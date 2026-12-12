@@ -26,7 +26,7 @@ struct TrainingTabs: View {
             }
             Tab("Турниры", systemImage: "trophy", value: .tournaments) {
                 NavigationStack {
-                    TournamentPlaceholder().toolbar(.hidden, for: .navigationBar)
+                    TournamentCalendarScreen()
                 }
             }
             if model.role == .coach {
@@ -72,6 +72,8 @@ struct TrainingHome: View {
     @State private var connections = RemoteList<CoachConnection>()
     @State private var createGroup = false
     @State private var createSession = false
+    @State private var practiceGroup: TrainingGroup?
+    @State private var practiceRefresh = 0
     let role: Role
     let showSchedule: () -> Void
     let showProgress: () -> Void
@@ -120,16 +122,16 @@ struct TrainingHome: View {
                 .accessibilityLabel("Профиль")
             }
             .padding(.top, 5)
-            if model.roundTimer.isActive {
-                RoundTimerHomeEntry()
-            }
             VStack(alignment: .leading, spacing: 4) {
                 nextTraining
                 quickActions
             }
-            if !model.roundTimer.isActive {
-                RoundTimerHomeEntry()
+            if role == .athlete {
+                PracticeFeedSection(refresh: practiceRefresh)
+            } else if !groups.items.isEmpty {
+                coachPracticeEntry
             }
+            RoundTimerHomeEntry()
             if role == .coach {
                 if !needsGroup || nextSession != nil { groupSection }
             } else {
@@ -152,6 +154,9 @@ struct TrainingHome: View {
         .sheet(isPresented: $createGroup) { GroupEditSheet { _ in await load() } }
         .sheet(isPresented: $createSession) { SessionEditSheet { _ in await load() } }
         .sheet(isPresented: $invite, onDismiss: { Task { await loadGroups() } }) { InvitationSheet() }
+        .sheet(item: $practiceGroup) { group in
+            GroupPracticeEditor(groupID: group.id, groupName: group.name)
+        }
         .sheet(isPresented: $payment) { PaymentEditSheet(memberships: coachPlans.items, onSave: loadCoachPlans) }
         .task {
             if role == .athlete && model.pendingInvitation != nil { join = true }
@@ -160,7 +165,32 @@ struct TrainingHome: View {
         .onChange(of: model.pendingInvitation) { _, code in
             if code != nil && role == .athlete { join = true }
         }
-        .refreshable { await load() }
+        .refreshable { practiceRefresh += 1; await load() }
+    }
+
+    @ViewBuilder private var coachPracticeEntry: some View {
+        if groups.items.count == 1, let group = groups.items.first {
+            Button { practiceGroup = group } label: { practiceEntryLabel }
+                .buttonStyle(.plain).accessibilityIdentifier("home.practice")
+        } else {
+            Menu {
+                Section("Для какой группы") {
+                    ForEach(groups.items) { group in Button(group.name) { practiceGroup = group } }
+                }
+            } label: { practiceEntryLabel }
+            .buttonStyle(.plain).accessibilityIdentifier("home.practice")
+        }
+    }
+
+    private var practiceEntryLabel: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "play.rectangle.on.rectangle").foregroundStyle(TrainingStyle.action).accessibilityHidden(true)
+            Text("Отработка сегодня").font(TrainingStyle.display(.title3))
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(TrainingStyle.secondaryText).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 50)
+        .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 12)).contentShape(Rectangle())
     }
 
     @ViewBuilder private var nextTraining: some View {
@@ -476,55 +506,5 @@ private struct PosterAction: View {
         .foregroundStyle(TrainingStyle.onPrimary)
         .background(TrainingStyle.action, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
-    }
-}
-
-private struct TournamentPlaceholder: View {
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Canvas { context, size in
-                    let ink = GraphicsContext.Shading.color(TrainingStyle.graphite)
-                    let w = size.width, h = size.height
-                    let steps = [0.19, 0.39, 0.61, 0.81]
-                    for mirrored in [false, true] {
-                        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                            CGPoint(x: (mirrored ? 1 - x : x) * w, y: y * h)
-                        }
-                        var bracket = Path()
-                        for (index, y) in steps.enumerated() {
-                            bracket.move(to: point(0.10, y))
-                            bracket.addLine(to: point(0.25, y))
-                            bracket.addLine(to: point(0.25, index < 2 ? 0.29 : 0.71))
-                        }
-                        for y in [0.29, 0.71] {
-                            bracket.move(to: point(0.25, y))
-                            bracket.addLine(to: point(0.39, y))
-                            bracket.addLine(to: point(0.39, 0.50))
-                        }
-                        bracket.move(to: point(0.39, 0.50))
-                        bracket.addLine(to: point(0.50, 0.50))
-                        context.stroke(bracket, with: ink, lineWidth: 2)
-                    }
-                    let side = min(w, h) * 0.08
-                    let medal = CGRect(x: w * 0.5 - side / 2, y: h * 0.5 - side / 2, width: side, height: side)
-                    context.fill(Path(ellipseIn: medal), with: .color(TrainingStyle.violet))
-                }
-                .aspectRatio(1.95, contentMode: .fit)
-                .background(TrainingStyle.ivory, in: RoundedRectangle(cornerRadius: 14))
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("Турниры пока недоступны")
-                        .font(TrainingStyle.display(.title))
-                        .accessibilityAddTraits(.isHeader)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity)
-        }
-        .background(TrainingStyle.canvas.ignoresSafeArea())
-        .toolbarBackground(TrainingStyle.canvas, for: .navigationBar)
     }
 }

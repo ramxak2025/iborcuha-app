@@ -117,6 +117,10 @@ extension BorcuhaClient {
         try await roleList("materials", role: role)
     }
 
+    public func material(id: String, role: Role) async throws -> TrainingMaterial {
+        try await authorized("GET", ["materials", id], query: [URLQueryItem(name: "role", value: role.rawValue)])
+    }
+
     public func createMaterial(_ input: MaterialCreate) async throws -> TrainingMaterial {
         try await authorized("POST", ["materials"], body: input)
     }
@@ -127,6 +131,42 @@ extension BorcuhaClient {
 
     public func deleteMaterial(id: String) async throws {
         let _: OK = try await authorized("DELETE", ["materials", id])
+    }
+
+    public func materialCategories(role: Role) async throws -> [MaterialCategory] {
+        try await roleList("material-categories", role: role)
+    }
+
+    public func createMaterialCategory(_ input: MaterialCategoryCreate) async throws -> MaterialCategory {
+        try await authorized("POST", ["material-categories"], body: input)
+    }
+
+    public func updateMaterialCategory(id: String, _ input: MaterialCategoryUpdate) async throws -> MaterialCategory {
+        try await authorized("PATCH", ["material-categories", id], body: input)
+    }
+
+    public func reorderMaterialCategories(_ input: MaterialCategoryOrder) async throws {
+        let _: OK = try await authorized("PUT", ["material-categories", "order"], body: input)
+    }
+
+    public func deleteMaterialCategory(id: String) async throws {
+        let _: OK = try await authorized("DELETE", ["material-categories", id])
+    }
+
+    public func practice(role: Role, date: String? = nil, groupId: String? = nil) async throws -> [GroupPractice] {
+        var query = [URLQueryItem(name: "role", value: role.rawValue)]
+        if let date { query.append(URLQueryItem(name: "date", value: date)) }
+        if let groupId { query.append(URLQueryItem(name: "groupId", value: groupId)) }
+        let response: Items<GroupPractice> = try await authorized("GET", ["practice"], query: query)
+        return response.items
+    }
+
+    public func setPractice(groupId: String, date: String, materialIds: [String]) async throws -> GroupPractice {
+        try await authorized("PUT", ["groups", groupId, "practice", date], body: ["materialIds": materialIds])
+    }
+
+    public func tournaments() async throws -> TournamentCalendar {
+        try await authorized("GET", ["tournaments"])
     }
 
     public func announcements(role: Role) async throws -> [Announcement] {

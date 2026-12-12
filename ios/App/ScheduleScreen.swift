@@ -365,6 +365,7 @@ struct SessionDetailScreen: View {
     @State private var qr = false
     @State private var cancelling = false
     @State private var checkedIn = false
+    @State private var practice = false
     @State private var action = ActionState()
     let role: Role
     let didChange: () async -> Void
@@ -425,6 +426,14 @@ struct SessionDetailScreen: View {
                 Button("Сканировать QR тренировки", systemImage: "qrcode.viewfinder") { scan = true }
                     .buttonStyle(SportPrimaryButtonStyle())
             }
+            if session.status == .scheduled, let date = APIDate.parse(session.startsAt) {
+                if role == .coach {
+                    Button("Отработка группы", systemImage: "play.rectangle.on.rectangle") { practice = true }
+                        .buttonStyle(TrainingTextButtonStyle()).accessibilityIdentifier("session.practice")
+                } else {
+                    PracticeFeedSection(date: PracticeCalendar.day(date), groupID: session.groupId)
+                }
+            }
             if let error = action.error { ProblemRow(message: error) }
         }
         .navigationTitle("Тренировка")
@@ -448,6 +457,11 @@ struct SessionDetailScreen: View {
             SessionEditSheet(session: session) { updated in
                 session = updated
                 await didChange()
+            }
+        }
+        .sheet(isPresented: $practice) {
+            if let date = APIDate.parse(session.startsAt) {
+                GroupPracticeEditor(groupID: session.groupId, groupName: session.groupName, date: date, fixedDate: true)
             }
         }
         .sheet(isPresented: $qr) { AttendanceQRScreen(session: session) }

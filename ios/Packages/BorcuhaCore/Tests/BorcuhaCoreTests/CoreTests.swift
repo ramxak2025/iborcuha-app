@@ -45,6 +45,40 @@ struct FormattingTests {
 @Suite
 struct ClientTests {
     @Test
+    func materialReadAndDailyPracticeUseAuthorizedRoutes() async throws {
+        let url = try #require(URL(string: "https://example.test/api/v1"))
+        let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
+        let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: MemoryTokenStore(), registrationStore: MemoryTokenStore())
+        _ = try await client.login(email: "coach@example.com", password: "password02")
+
+        let material = try await client.material(id: "visible", role: .athlete)
+        #expect(material.id == "visible")
+        #expect(material.categoryId == nil)
+        await #expect(throws: BorcuhaError.server(status: 404, code: "NOT_FOUND", message: "Недоступно")) {
+            try await client.material(id: "restricted", role: .athlete)
+        }
+        let practice = try await client.practice(role: .athlete)
+        #expect(practice.first?.date == "2026-12-12")
+        #expect(practice.first?.materials == [material])
+        let result = try await client.setPractice(groupId: "gi", date: "2026-12-12", materialIds: ["visible", "second"])
+        #expect(result.groupId == "gi")
+        #expect(result.materials.map(\.id) == ["visible"])
+        try await client.reorderMaterialCategories(.init(parentId: nil, categoryIds: ["third", "first"]))
+    }
+
+    @Test
+    func materialCategoryUpdateDistinguishesOmittedAssignmentFromClear() throws {
+        let encoder = JSONEncoder()
+        let unchanged = try encoder.encode(MaterialUpdate(title: "Изменённый заголовок"))
+        let cleared = try encoder.encode(MaterialUpdate(clearCategory: true))
+        let assigned = try encoder.encode(MaterialUpdate(categoryId: "parent"))
+        #expect(String(decoding: unchanged, as: UTF8.self) == #"{"title":"Изменённый заголовок"}"#)
+        #expect(String(decoding: cleared, as: UTF8.self) == #"{"categoryId":null}"#)
+        #expect(String(decoding: assigned, as: UTF8.self) == #"{"categoryId":"parent"}"#)
+        #expect(try JSONDecoder().decode(MaterialUpdate.self, from: cleared).clearCategory)
+    }
+
+    @Test
     func pendingAttemptsAreRestoredReplacedAndUsedForResend() async throws {
         let url = try #require(URL(string: "https://example.test/api/v1"))
         let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
@@ -528,6 +562,33 @@ private actor MockTransport: BorcuhaTransport {
             let body = try #require(request.httpBody)
             revokedToken = try JSONDecoder().decode([String: String].self, from: body)["refreshToken"]
             return try response(url, body: #"{"ok":true}"#)
+        case "/api/v1/materials/visible", "/api/v1/materials/restricted":
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer access-3")
+            #expect(url.query == "role=athlete")
+            if url.path.hasSuffix("/restricted") {
+                return try response(url, code: 404, body: #"{"error":{"code":"NOT_FOUND","message":"Недоступно"}}"#)
+            }
+            return try response(url, body: Self.material)
+        case "/api/v1/practice":
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer access-3")
+            #expect(url.query == "role=athlete")
+            return try response(url, body: "{\"items\":[\(Self.practice)]}")
+        case "/api/v1/groups/gi/practice/2026-12-12":
+            #expect(request.httpMethod == "PUT")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer access-3")
+            let body = try #require(request.httpBody)
+            #expect(try JSONDecoder().decode([String: [String]].self, from: body) == ["materialIds": ["visible", "second"]])
+            return try response(url, body: Self.practice)
+        case "/api/v1/material-categories/order":
+            #expect(request.httpMethod == "PUT")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer access-3")
+            let body = try #require(request.httpBody)
+            let payload = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            #expect(payload["parentId"] is NSNull)
+            #expect(payload["categoryIds"] as? [String] == ["third", "first"])
+            return try response(url, body: #"{"ok":true}"#)
         case "/api/v1/me", "/api/v1/payments":
             if url.path.hasSuffix("/payments") {
                 paymentKeys.append(request.value(forHTTPHeaderField: "Idempotency-Key"))
@@ -580,4 +641,13 @@ private actor MockTransport: BorcuhaTransport {
         let response = try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
         return (Data(body.utf8), response)
     }
+
+    private static let material = """
+    {"id":"visible","coachId":"coach","coachName":"Анна","title":"Отработка","url":"https://youtu.be/M7lc1UVf-VE",
+     "category":"Гард","groupIds":["gi"],"createdAt":"2026-12-12T00:00:00Z"}
+    """
+
+    private static let practice = """
+    {"groupId":"gi","groupName":"Gi","coachId":"coach","coachName":"Анна","date":"2026-12-12","materials":[\(material)]}
+    """
 }

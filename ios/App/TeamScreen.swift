@@ -203,6 +203,8 @@ struct GroupDetailScreen: View {
     @State private var edit = false
     @State private var add = false
     @State private var archive = false
+    @State private var practice = false
+    @State private var addMaterial = false
     @State private var remove: AthleteSummary?
     let didChange: () async -> Void
 
@@ -217,6 +219,12 @@ struct GroupDetailScreen: View {
                 LabeledContent("Вид спорта", value: group.sport)
                 if !group.location.isEmpty { LabeledContent("Зал", value: group.location) }
                 if !group.scheduleText.isEmpty { LabeledContent("Обычное расписание", value: group.scheduleText) }
+            }
+            Section {
+                Button("Отработка сегодня", systemImage: "play.rectangle.on.rectangle") { practice = true }
+                    .frame(minHeight: 44).accessibilityIdentifier("group.practice")
+                Button("Добавить материал для группы", systemImage: "plus") { addMaterial = true }
+                    .frame(minHeight: 44).accessibilityIdentifier("group.addMaterial")
             }
             Section("Участники") {
                 RemoteRows(source: members, emptyTitle: "В группе пока никого нет",
@@ -246,6 +254,8 @@ struct GroupDetailScreen: View {
         .navigationTitle(group.name)
         .navigationBarTitleDisplayMode(.inline)
         .disabled(action.busy)
+        .sheet(isPresented: $practice) { GroupPracticeEditor(groupID: group.id, groupName: group.name) }
+        .sheet(isPresented: $addMaterial) { MaterialEditSheet(initialGroupID: group.id) { _ in } }
         .sheet(isPresented: $invite, onDismiss: { Task { await load(); await didChange() } }) {
             InvitationSheet(groupId: group.id)
         }

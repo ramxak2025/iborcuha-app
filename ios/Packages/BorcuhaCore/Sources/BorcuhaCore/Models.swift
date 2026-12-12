@@ -303,6 +303,7 @@ public struct TrainingMaterial: Codable, Sendable, Equatable, Identifiable {
     public let title: String
     public let url: String
     public let category: String
+    public let categoryId: String?
     public let groupIds: [String]
     public let createdAt: String
 
@@ -313,6 +314,7 @@ public struct TrainingMaterial: Codable, Sendable, Equatable, Identifiable {
         title: String,
         url: String,
         category: String,
+        categoryId: String? = nil,
         groupIds: [String],
         createdAt: String
     ) {
@@ -322,8 +324,46 @@ public struct TrainingMaterial: Codable, Sendable, Equatable, Identifiable {
         self.title = title
         self.url = url
         self.category = category
+        self.categoryId = categoryId
         self.groupIds = groupIds
         self.createdAt = createdAt
+    }
+}
+
+public struct MaterialCategory: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let coachId: String
+    public let coachName: String
+    public let name: String
+    public let parentId: String?
+    public let position: Int
+
+    public init(id: String, coachId: String, coachName: String, name: String, parentId: String? = nil, position: Int) {
+        self.id = id
+        self.coachId = coachId
+        self.coachName = coachName
+        self.name = name
+        self.parentId = parentId
+        self.position = position
+    }
+}
+
+public struct GroupPractice: Codable, Sendable, Equatable, Identifiable {
+    public let groupId: String
+    public let groupName: String
+    public let coachId: String
+    public let coachName: String
+    public let date: String
+    public let materials: [TrainingMaterial]
+    public var id: String { "\(groupId):\(date)" }
+
+    public init(groupId: String, groupName: String, coachId: String, coachName: String, date: String, materials: [TrainingMaterial]) {
+        self.groupId = groupId
+        self.groupName = groupName
+        self.coachId = coachId
+        self.coachName = coachName
+        self.date = date
+        self.materials = materials
     }
 }
 

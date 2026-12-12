@@ -1,5 +1,4 @@
 import BorcuhaCore
-import SafariServices
 import SwiftUI
 
 struct MaterialByline: View {
@@ -7,7 +6,8 @@ struct MaterialByline: View {
     let catalog: MaterialCatalog
 
     var body: some View {
-        Text([item.coachName, catalog.displayName(for: item.category)].filter { !$0.isEmpty }.joined(separator: " · "))
+        let path = catalog.path(for: item).map(\.title).joined(separator: " › ")
+        Text([item.coachName, path.isEmpty ? item.category : path].filter { !$0.isEmpty }.joined(separator: " · "))
             .font(.subheadline)
             .foregroundStyle(TrainingStyle.secondaryText)
     }
@@ -16,47 +16,36 @@ struct MaterialByline: View {
 struct MaterialVideoCover: View {
     let url: URL?
     var compact = false
-    private var provider: String { url.map(platformName) ?? "Видео" }
 
     var body: some View {
-        TrainingStyle.surface
+        TrainingStyle.posterSurface
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .overlay {
                 if let url, let thumbnail = youtubeThumbnail(for: url) {
                     AsyncImage(url: thumbnail) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            providerCover
-                        }
+                        if let image = phase.image { image.resizable().scaledToFill() }
+                        else { providerLabel }
                     }
-                } else {
-                    providerCover
-                }
+                } else { providerLabel }
             }
             .overlay(alignment: .bottomTrailing) {
-                if url != nil {
-                    Image(systemName: "play.fill")
-                        .font(compact ? .caption2 : .body)
-                        .foregroundStyle(TrainingStyle.ivory)
-                        .frame(width: compact ? 25 : 39, height: compact ? 25 : 39)
-                        .background(TrainingStyle.graphite, in: Circle())
-                        .padding(compact ? 5 : 12)
-                }
+                Image(systemName: "play.fill")
+                    .font(compact ? .system(size: 10, weight: .semibold) : .body.weight(.medium))
+                    .foregroundStyle(.white)
+                    .frame(width: compact ? 24 : 38, height: compact ? 24 : 38)
+                    .background(TrainingStyle.graphite.opacity(0.9), in: Circle())
+                    .padding(compact ? 5 : 12)
             }
-            .clipShape(RoundedRectangle(cornerRadius: compact ? 8 : 13))
+            .clipShape(RoundedRectangle(cornerRadius: compact ? 9 : 14))
             .accessibilityHidden(true)
     }
 
-    private var providerCover: some View {
-        TrainingStyle.elevated
-            .overlay(alignment: .bottomLeading) {
-                if !compact {
-                    Text(provider).font(.headline)
-                        .foregroundStyle(.primary)
-                        .padding(14)
-                }
-            }
+    private var providerLabel: some View {
+        Text(url.map(platformName) ?? "Видео")
+            .font(compact ? .caption2.weight(.semibold) : TrainingStyle.display(.title2))
+            .foregroundStyle(TrainingStyle.posterInk)
+            .padding(compact ? 7 : 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -64,288 +53,259 @@ struct MaterialDetailScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @State private var material: TrainingMaterial
+    @State private var material: TrainingMaterial?
+    @State private var groups = RemoteList<TrainingGroup>()
+    @State private var issue: String?
+    @State private var generation = UUID()
     @State private var edit = false
     @State private var delete = false
-    @State private var playback: TrainingMaterial?
-    @State private var readAccess = ReadAccess.checking
-    @State private var validationID = UUID()
     @State private var action = ActionState()
+    let materialID: String
     let role: Role
     let catalog: MaterialCatalog
-    let verify: (String) async -> MaterialAccess
     let didChange: () async -> Void
-
-    private enum ReadAccess { case checking, granted, unavailable, failure(String) }
-
-    init(material: TrainingMaterial, role: Role, catalog: MaterialCatalog,
-         verify: @escaping (String) async -> MaterialAccess, didChange: @escaping () async -> Void) {
-        _material = State(initialValue: material)
-        self.role = role
-        self.catalog = catalog
-        self.verify = verify
-        self.didChange = didChange
-    }
 
     var body: some View {
         SportPage {
-            if role == .athlete {
-                switch readAccess {
-                case .checking: ProgressView("Проверка доступа…")
-                case .granted: details
-                case .unavailable:
-                    EmptyRow(title: "Материал недоступен", description: "У вашего аккаунта больше нет доступа к этому видео.")
-                case .failure(let message):
-                    ProblemRow(message: message) { Task { await updateReadAccess() } }
+            if let issue { ProblemRow(message: issue) { Task { await load() } } }
+            else if let material, model.role == role {
+                VStack(alignment: .leading, spacing: 12) {
+                    NavigationLink { MaterialPlayerScreen(materialID: material.id, role: role) } label: {
+                        MaterialVideoCover(url: supportedMaterialURL(material.url))
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Смотреть видео \(material.title)")
+                    Text(material.title).font(TrainingStyle.display(.largeTitle)).accessibilityAddTraits(.isHeader)
+                    MaterialByline(item: material, catalog: catalog)
                 }
-            } else {
-                details
-            }
+                NavigationLink { MaterialPlayerScreen(materialID: material.id, role: role) } label: {
+                    Label("Смотреть видео", systemImage: "play.fill")
+                }
+                .buttonStyle(SportPrimaryButtonStyle()).accessibilityIdentifier("material.detail.play")
+                if role == .coach {
+                    Label(audience(of: material), systemImage: "person.2")
+                        .font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
+                }
+            } else { ProgressView("Загрузка материала…") }
             if let error = action.error { ProblemRow(message: error) }
         }
-        .modifier(MaterialPlayback(request: $playback, role: role, verify: { id in
-            let result = await verify(id)
-            if case .unavailable = result { readAccess = .unavailable }
-            if case .failure(let message) = result { readAccess = .failure(message) }
-            return result
-        }))
-        .task(id: scenePhase) {
-            guard role == .athlete else { return }
-            if scenePhase == .active { await updateReadAccess() }
-            if scenePhase == .background { hideProtectedDetail() }
-        }
-        .onDisappear { hideProtectedDetail() }
-        .navigationTitle("Материал")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Материал").navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            if role == .coach {
+            if role == .coach, material != nil {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button("Изменить материал", systemImage: "pencil") { edit = true }
                         Button("Удалить материал", systemImage: "trash", role: .destructive) { delete = true }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
+                    } label: { Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44) }
                     .accessibilityLabel("Действия с материалом")
                 }
             }
         }
         .disabled(action.busy)
         .sheet(isPresented: $edit) {
-            MaterialEditSheet(material: material, catalog: catalog) { updated in
-                material = updated
+            if let material { MaterialEditSheet(material: material) { updated in
+                self.material = updated
                 await didChange()
-            }
+            } }
         }
         .confirmationDialog("Удалить материал?", isPresented: $delete, titleVisibility: .visible) {
             Button("Удалить", role: .destructive) {
-                Task {
-                    await action.run {
-                        try await model.requireClient().deleteMaterial(id: material.id)
-                        await didChange()
-                        dismiss()
-                    }
-                }
+                Task { await action.run {
+                    try await model.requireClient().deleteMaterial(id: materialID)
+                    await didChange()
+                    dismiss()
+                } }
             }
         }
-    }
-
-    @ViewBuilder private var details: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Button { playback = material } label: { MaterialVideoCover(url: supportedMaterialURL(material.url)) }
-                .buttonStyle(.plain)
-                .disabled(supportedMaterialURL(material.url) == nil)
-                .accessibilityLabel("Смотреть видео: \(material.title)")
-            Text(material.title)
-                .font(TrainingStyle.display(.largeTitle))
-                .accessibilityAddTraits(.isHeader)
-            MaterialByline(item: material, catalog: catalog)
-        }
-        if let url = supportedMaterialURL(material.url) {
-            Button { playback = material } label: {
-                if role == .athlete, playback != nil { ProgressView("Проверка доступа…") }
-                else { Label("Открыть в \(platformName(url))", systemImage: "arrow.up.right") }
-            }
-            .buttonStyle(SportPrimaryButtonStyle())
-        } else {
-            ProblemRow(message: "Ссылка недоступна.")
-        }
-        if role == .coach {
-            Label(material.groupIds.isEmpty ? "Доступно всей команде" : "Групп с доступом: \(material.groupIds.count)",
-                  systemImage: "person.2").font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
+        .task(id: scenePhase) {
+            if scenePhase == .active {
+                async let reading: Void = load()
+                if role == .coach { await groups.load { try await model.requireClient().groups(role: .coach) } }
+                await reading
+            } else { invalidate() }
         }
     }
 
-    private func updateReadAccess() async {
-        let id = UUID()
-        validationID = id
-        readAccess = .checking
-        let result = await verify(material.id)
-        guard !Task.isCancelled, validationID == id, scenePhase == .active else { return }
-        switch result {
-        case .available(let current): material = current; readAccess = .granted
-        case .unavailable: readAccess = .unavailable
-        case .failure(let message): readAccess = .failure(message)
-        case .cancelled: break
-        }
+    private func audience(of item: TrainingMaterial) -> String {
+        guard !item.groupIds.isEmpty else { return "Вся команда" }
+        let names = groups.items.filter { item.groupIds.contains($0.id) }.map(\.name).sorted()
+        return names.count == item.groupIds.count ? names.joined(separator: " · ") : "Групп с доступом: \(item.groupIds.count)"
     }
 
-    private func hideProtectedDetail() {
-        validationID = UUID()
-        readAccess = .checking
-    }
-}
-
-struct MaterialSafariView: UIViewControllerRepresentable {
-    @Environment(\.dismiss) private var dismiss
-    let url: URL
-
-    func makeCoordinator() -> Coordinator { Coordinator(dismiss: dismiss) }
-
-    func makeUIViewController(context: Context) -> SFSafariViewController {
-        let controller = SFSafariViewController(url: url)
-        controller.delegate = context.coordinator
-        return controller
+    private func invalidate() {
+        generation = UUID()
+        material = nil
+        issue = nil
     }
 
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
-
-    @MainActor
-    final class Coordinator: NSObject, @preconcurrency SFSafariViewControllerDelegate {
-        let dismiss: DismissAction
-
-        init(dismiss: DismissAction) {
-            self.dismiss = dismiss
-        }
-
-        func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
-            dismiss()
+    private func load() async {
+        invalidate()
+        let current = generation
+        guard let owner = model.account?.id, role == model.role else { return }
+        do {
+            let response = try await model.requireClient().material(id: materialID, role: role)
+            guard !Task.isCancelled, current == generation, owner == model.account?.id,
+                  role == model.role, scenePhase == .active, response.id == materialID else { return }
+            material = response
+        } catch {
+            guard !Task.isCancelled, current == generation, owner == model.account?.id, role == model.role else { return }
+            issue = materialReadError(error)
         }
     }
 }
 
 private func youtubeThumbnail(for url: URL) -> URL? {
     guard platformName(url) == "YouTube" else { return nil }
-
-    let path = url.pathComponents.dropFirst()
-    let id: String?
-    if url.host?.lowercased() == "youtu.be" {
-        id = path.first
-    } else if path.first == "watch" {
-        id = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "v" })?.value
-    } else if let route = path.first, ["shorts", "embed", "live", "v"].contains(route) {
-        id = path.dropFirst().first
-    } else {
-        id = nil
-    }
+    let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "v" })?.value
     guard let id, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
     return URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg")
 }
 
 struct MaterialEditSheet: View {
+    private enum Audience { case groups, everyone }
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
     @State private var url: String
-    @State private var category: String
+    @State private var category: MaterialCategoryChoice
+    @State private var audience: Audience?
     @State private var selection: Set<String>
-    @State private var everyone: Bool
     @State private var groups = RemoteList<TrainingGroup>()
+    @State private var categories = RemoteList<MaterialCategory>()
     @State private var action = ActionState()
     @State private var choosingCategory = false
     let material: TrainingMaterial?
-    let catalog: MaterialCatalog
     let onSave: (TrainingMaterial) async -> Void
 
-    init(material: TrainingMaterial? = nil, catalog: MaterialCatalog, initialCategory: String? = nil,
-         onSave: @escaping (TrainingMaterial) async -> Void) {
+    init(material: TrainingMaterial? = nil, initialCategory: MaterialCategoryChoice = .none,
+         initialGroupID: String? = nil, onSave: @escaping (TrainingMaterial) async -> Void) {
         self.material = material
-        self.catalog = catalog
         self.onSave = onSave
         _title = State(initialValue: material?.title ?? "")
         _url = State(initialValue: material?.url ?? "")
-        _category = State(initialValue: material?.category ?? initialCategory ?? "")
-        _selection = State(initialValue: Set(material?.groupIds ?? []))
-        _everyone = State(initialValue: material?.groupIds.isEmpty ?? true)
+        _category = State(initialValue: material.map(MaterialCategoryChoice.init(material:)) ?? initialCategory)
+        _selection = State(initialValue: Set(material?.groupIds ?? initialGroupID.map { [$0] } ?? []))
+        _audience = State(initialValue: material.map { $0.groupIds.isEmpty ? .everyone : .groups } ?? (initialGroupID == nil ? nil : .groups))
     }
 
     var body: some View {
         EditSheet(title: material == nil ? "Новый материал" : "Изменить материал", action: action) {
-            Section("Ссылка") {
-                TextField("Название", text: $title).frame(minHeight: 44)
-                TextField("HTTPS-ссылка YouTube или VK", text: $url)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .frame(minHeight: 44)
-                if !url.trimmed.isEmpty && supportedMaterialURL(url) == nil {
-                    Text("Вставьте HTTPS-ссылку на YouTube или VK Видео.").foregroundStyle(.secondary)
+            Section("Видео") {
+                TextField("Название материала", text: $title).frame(minHeight: 44)
+                    .accessibilityIdentifier("material.title")
+                TextField("Ссылка YouTube или VK Видео", text: $url)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .frame(minHeight: 44).accessibilityIdentifier("material.url")
+                if !url.trimmed.isEmpty && MaterialVideoLink(url.trimmed) == nil {
+                    Text("Вставьте ссылку на конкретное видео YouTube или VK Видео.").font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
                 }
             }
             Section("Категория") {
                 Button { choosingCategory = true } label: {
-                    HStack(spacing: 8) {
-                        Text(category.isEmpty ? "Выбрать категорию" : catalog.displayName(for: category))
-                            .multilineTextAlignment(.leading)
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
-                            .accessibilityHidden(true)
-                    }
-                    .frame(minHeight: 44)
+                    HStack { Text(category.title(in: categories.items, fallback: material?.category)); Spacer(); Image(systemName: "chevron.up.chevron.down").font(.footnote) }
+                        .multilineTextAlignment(.leading).frame(minHeight: 44)
                 }
-                .accessibilityLabel("Категория материала")
-                .accessibilityValue(category.isEmpty ? "Не выбрана" : catalog.displayName(for: category))
+                .accessibilityLabel("Категория материала").accessibilityValue(category.title(in: categories.items, fallback: material?.category))
             }
-            GroupAccessRows(groups: groups, everyone: $everyone, selection: $selection, load: load)
-            if !everyone, groups.loaded, groups.error == nil, let material,
-               !Set(material.groupIds).isSubset(of: activeGroupIDs) {
-                Text("В прежней аудитории есть недоступная группа. При изменении доступа останутся только выбранные действующие группы.")
-                    .font(.subheadline)
-                    .foregroundStyle(TrainingStyle.secondaryText)
+            Section("Кто увидит видео") {
+                audienceButton("Выбранные группы", mode: .groups)
+                audienceButton("Вся команда", mode: .everyone)
             }
+            if audience == .groups { groupRows }
             if let error = action.error { ProblemRow(message: error) }
             MutationButton(title: "Сохранить материал", state: action,
-                           disabled: title.trimmed.isEmpty || category.trimmed.isEmpty || supportedMaterialURL(url) == nil || !validAudience) {
-                let client = try model.requireClient()
-                let result: TrainingMaterial
-                let targets = everyone ? [] : selection.intersection(activeGroupIDs).sorted()
-                if let material {
-                    result = try await client.updateMaterial(
-                        id: material.id,
-                        MaterialUpdate(title: title.trimmed, url: url.trimmed,
-                                       category: category == material.category ? nil : category.trimmed,
-                                       groupIds: audienceChanged ? targets : nil)
-                    )
-                } else {
-                    result = try await client.createMaterial(
-                        MaterialCreate(title: title.trimmed, url: url.trimmed, category: category.trimmed, groupIds: targets)
-                    )
-                }
-                await onSave(result)
-                dismiss()
-            }
+                           disabled: title.trimmed.isEmpty || title.trimmed.utf16.count > 160 || MaterialVideoLink(url.trimmed) == nil || !validAudience,
+                           operation: save)
+                .accessibilityIdentifier("material.save")
         }
         .sheet(isPresented: $choosingCategory) {
-            MaterialCategoryPickerView(catalog: catalog, selected: category) { category = $0 }
+            MaterialCategoryPickerView(source: categories, selected: category, reload: loadCategories) { category = $0 }
         }
-        .task { await load() }
+        .task {
+            async let categoryWork: Void = loadCategories()
+            await loadGroups()
+            await categoryWork
+        }
     }
 
-    private var activeGroupIDs: Set<String> { Set(groups.items.map(\.id)) }
+    private func audienceButton(_ name: String, mode: Audience) -> some View {
+        Button { audience = mode } label: {
+            HStack(spacing: 12) {
+                Image(systemName: audience == mode ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(audience == mode ? TrainingStyle.action : TrainingStyle.secondaryText).accessibilityHidden(true)
+                Text(name).foregroundStyle(.primary)
+                Spacer()
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(audience == mode ? .isSelected : [])
+        .accessibilityIdentifier(mode == .groups ? "material.audience.groups" : "material.audience.team")
+    }
 
+    private var groupRows: some View {
+        Section {
+            RemoteRows(source: groups, emptyTitle: "Пока нет групп", emptyDescription: "Создайте группу в разделе «Команда», чтобы открыть ей видео.", retry: loadGroups) { items in
+                ForEach(items) { group in
+                    Button {
+                        if selection.contains(group.id) { selection.remove(group.id) } else { selection.insert(group.id) }
+                    } label: {
+                        HStack {
+                            Text(group.name).foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: selection.contains(group.id) ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(selection.contains(group.id) ? TrainingStyle.action : TrainingStyle.secondaryText).accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(selection.contains(group.id) ? .isSelected : [])
+                    .accessibilityIdentifier("material.group.\(group.id)")
+                }
+            }
+        } header: { Text("Группы с доступом") } footer: {
+            if let material, groups.loaded, groups.error == nil, !Set(material.groupIds).isSubset(of: availableGroupIDs) {
+                Text("Часть прежних групп в архиве. При изменении аудитории доступ получат выбранные действующие группы.")
+            } else if selection.isEmpty { Text("Выберите хотя бы одну группу.") }
+        }
+    }
+
+    private var availableGroupIDs: Set<String> { Set(groups.items.map(\.id)) }
     private var audienceChanged: Bool {
         guard let material else { return true }
-        return everyone != material.groupIds.isEmpty || (!everyone && selection != Set(material.groupIds))
+        return (audience == .everyone) != material.groupIds.isEmpty || (audience == .groups && selection != Set(material.groupIds))
     }
-
     private var validAudience: Bool {
-        if everyone || !audienceChanged { return true }
-        return groups.loaded && groups.error == nil && !selection.isDisjoint(with: activeGroupIDs)
+        guard let audience else { return false }
+        return audience == .everyone || !audienceChanged || (groups.loaded && groups.error == nil && !selection.isDisjoint(with: availableGroupIDs))
     }
 
-    private func load() async { await groups.load { try await model.requireClient().groups(role: .coach) } }
+    private func save() async throws {
+        guard validAudience, let audience, MaterialVideoLink(url.trimmed) != nil else { return }
+        let client = try model.requireClient()
+        let targets = audience == .everyone ? [] : selection.intersection(availableGroupIDs).sorted()
+        guard audience == .everyone || !audienceChanged || !targets.isEmpty else { return }
+        let categoryID: String?
+        let legacy: String?
+        switch category {
+        case .category(let id): categoryID = id; legacy = nil
+        case .legacy(let label): categoryID = nil; legacy = label
+        case .none: categoryID = nil; legacy = nil
+        }
+        let result: TrainingMaterial
+        if let material {
+            let changed = category != MaterialCategoryChoice(material: material)
+            result = try await client.updateMaterial(id: material.id, .init(
+                title: title.trimmed, url: url.trimmed, category: changed ? legacy : nil,
+                categoryId: changed ? categoryID : nil, clearCategory: changed && category == .none,
+                groupIds: audienceChanged ? targets : nil))
+        } else {
+            result = try await client.createMaterial(.init(title: title.trimmed, url: url.trimmed, category: legacy ?? "Без категории", categoryId: categoryID, groupIds: targets))
+        }
+        await onSave(result)
+        dismiss()
+    }
+
+    private func loadGroups() async { await groups.load { try await model.requireClient().groups(role: .coach) } }
+    private func loadCategories() async { await categories.load { try await model.requireClient().materialCategories(role: .coach) } }
 }
 
 struct AnnouncementsScreen: View {
@@ -630,13 +590,9 @@ private struct GroupAccessRows: View {
 }
 
 func supportedMaterialURL(_ value: String) -> URL? {
-    guard let url = URL(string: value.trimmed), url.scheme?.lowercased() == "https",
-          let host = url.host?.lowercased(), url.user == nil, url.password == nil,
-          ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be",
-           "vk.com", "www.vk.com", "m.vk.com", "vkvideo.ru", "www.vkvideo.ru"].contains(host) else { return nil }
-    return url
+    MaterialVideoLink(value.trimmed)?.canonicalURL
 }
 
-private func platformName(_ url: URL) -> String {
+func platformName(_ url: URL) -> String {
     url.host?.lowercased().contains("youtu") == true ? "YouTube" : "VK Видео"
 }

@@ -5,7 +5,23 @@ public struct MaterialCategoryNode: Identifiable, Hashable, Sendable {
     public let title: String
     public let children: [MaterialCategoryNode]
     public let storageValue: String?
+    public let categoryId: String?
+    public let coachId: String?
+    public let coachName: String?
     public var isSelectable: Bool { storageValue != nil }
+
+    fileprivate init(
+        id: String, title: String, children: [Self] = [], storageValue: String? = nil,
+        categoryId: String? = nil, coachId: String? = nil, coachName: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.children = children
+        self.storageValue = storageValue
+        self.categoryId = categoryId
+        self.coachId = coachId
+        self.coachName = coachName
+    }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 
@@ -16,7 +32,8 @@ public struct MaterialCatalog: Sendable {
     public let roots: [MaterialCategoryNode]
 
     private let pathsByID: [String: [MaterialCategoryNode]]
-    private let categoryIDsByValue: [String: String]
+    private let legacyIDsByValue: [String: String]
+    private let usesStandardCategories: Bool
     private let materialsByID: [String: IndexedMaterial]
 
     private struct IndexedMaterial: Sendable {
@@ -24,8 +41,65 @@ public struct MaterialCatalog: Sendable {
         let searchText: String
     }
 
-    /// Build from the materials returned for the signed-in account and role.
+    /// Pass both lists returned for the signed-in account and role.
+    public init(materials: [TrainingMaterial], categories: [MaterialCategory]) {
+        usesStandardCategories = false
+        var records: [String: MaterialCategory] = [:]
+        for category in categories where records[category.id] == nil {
+            records[category.id] = category
+        }
+        let grouped = Dictionary(grouping: records.values, by: \.parentId)
+        let persistentRoots = grouped[nil, default: []].map { category in
+            let children = grouped[category.id, default: []]
+                .filter { $0.coachId == category.coachId }
+                .sorted(by: Self.categoryPrecedes)
+                .map { Self.node(from: $0, storageValue: "\(category.name) / \($0.name)") }
+            return Self.node(from: category, children: children, storageValue: category.name)
+        }
+
+        let persistentPaths = Self.paths(in: persistentRoots)
+        var legacyNodes: [String: MaterialCategoryNode] = [:]
+        var categoryByMaterial: [String: String] = [:]
+        for material in materials {
+            if let id = material.categoryId, persistentPaths[id]?.last?.coachId == material.coachId {
+                categoryByMaterial[material.id] = id
+                continue
+            }
+            let label = material.category.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = label.isEmpty ? "Без категории" : label
+            let id = "legacy:\(material.coachId.count):\(material.coachId):\(title)"
+            legacyNodes[id] = MaterialCategoryNode(
+                id: id, title: title, storageValue: material.category, coachId: material.coachId, coachName: material.coachName
+            )
+            categoryByMaterial[material.id] = id
+        }
+
+        roots = (persistentRoots + Array(legacyNodes.values)).sorted { lhs, rhs in
+            if lhs.coachId != rhs.coachId {
+                let coachOrder = Self.compare(lhs.coachName ?? "", rhs.coachName ?? "")
+                if coachOrder != .orderedSame { return coachOrder == .orderedAscending }
+                return (lhs.coachId ?? "") < (rhs.coachId ?? "")
+            }
+            switch (records[lhs.id], records[rhs.id]) {
+            case let (left?, right?): return Self.categoryPrecedes(left, right)
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil):
+                let titleOrder = Self.compare(lhs.title, rhs.title)
+                return titleOrder == .orderedSame ? lhs.id < rhs.id : titleOrder == .orderedAscending
+            }
+        }
+        let paths = Self.paths(in: roots)
+        pathsByID = paths
+        let legacyByValue = Dictionary(grouping: legacyNodes.values, by: \.storageValue)
+        legacyIDsByValue = legacyByValue.reduce(into: [:]) { values, entry in
+            if let value = entry.key, entry.value.count == 1 { values[value] = entry.value.first?.id }
+        }
+        materialsByID = Self.index(materials, paths: paths) { categoryByMaterial[$0.id] }
+    }
+
     public init(materials: [TrainingMaterial]) {
+        usesStandardCategories = true
         var categoryIDs: [String: String] = [:]
         var customValues: [String] = []
         for value in Set(materials.map(\.category)) {
@@ -36,7 +110,7 @@ public struct MaterialCatalog: Sendable {
                 customValues.append(value)
             }
         }
-        categoryIDsByValue = categoryIDs
+        legacyIDsByValue = categoryIDs
         let custom = customValues
             .sorted {
                 let comparison = $0.compare($1, options: [.caseInsensitive, .numeric], locale: Self.locale)
@@ -55,24 +129,25 @@ public struct MaterialCatalog: Sendable {
         let paths = Self.paths(in: roots)
         pathsByID = paths
 
-        var index: [String: IndexedMaterial] = [:]
-        for material in materials {
-            let path = categoryIDs[material.category].flatMap { paths[$0] } ?? []
-            let fields = [material.title, material.coachName, material.category] + path.map(\.title)
-            index[material.id] = IndexedMaterial(categoryIDs: path.map(\.id),
-                                                  searchText: fields.map(Self.normalized).joined(separator: " "))
-        }
-        materialsByID = index
+        materialsByID = Self.index(materials, paths: paths) { categoryIDs[$0.category] }
     }
 
     public func path(for category: String) -> [MaterialCategoryNode] {
-        let id = categoryIDsByValue[category] ?? Self.knownCategoryIDs[Self.normalized(category)]
+        let standardID = usesStandardCategories ? Self.knownCategoryIDs[Self.normalized(category)] : nil
+        let id = legacyIDsByValue[category] ?? standardID
         return id.flatMap { pathsByID[$0] } ?? []
+    }
+
+    public func path(for material: TrainingMaterial) -> [MaterialCategoryNode] {
+        guard let id = materialsByID[material.id]?.categoryIDs.last else { return [] }
+        return pathsByID[id] ?? []
     }
 
     public func path(for node: MaterialCategoryNode) -> [MaterialCategoryNode] {
         pathsByID[node.id] ?? []
     }
+
+    public func node(id: String) -> MaterialCategoryNode? { pathsByID[id]?.last }
 
     public func matches(
         _ material: TrainingMaterial, category: MaterialCategoryNode? = nil, query: String = ""
@@ -89,8 +164,8 @@ public struct MaterialCatalog: Sendable {
 
     public func counts(for materials: [TrainingMaterial]) -> [String: Int] {
         var counts: [String: Int] = [:]
-        for material in materials {
-            guard let indexed = materialsByID[material.id] else { continue }
+        for id in Set(materials.map(\.id)) {
+            guard let indexed = materialsByID[id] else { continue }
             for id in indexed.categoryIDs { counts[id, default: 0] += 1 }
         }
         return counts
@@ -103,6 +178,36 @@ public struct MaterialCatalog: Sendable {
     }
 
     private static let locale = Locale(identifier: "ru_RU")
+
+    private static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        lhs.compare(rhs, options: [.caseInsensitive, .numeric], locale: locale)
+    }
+
+    private static func categoryPrecedes(_ lhs: MaterialCategory, _ rhs: MaterialCategory) -> Bool {
+        if lhs.position != rhs.position { return lhs.position < rhs.position }
+        let nameOrder = compare(lhs.name, rhs.name)
+        return nameOrder == .orderedSame ? lhs.id < rhs.id : nameOrder == .orderedAscending
+    }
+
+    private static func node(
+        from category: MaterialCategory, children: [MaterialCategoryNode] = [], storageValue: String
+    ) -> MaterialCategoryNode {
+        MaterialCategoryNode(id: category.id, title: category.name, children: children, storageValue: storageValue,
+                             categoryId: category.id, coachId: category.coachId, coachName: category.coachName)
+    }
+
+    private static func index(
+        _ materials: [TrainingMaterial], paths: [String: [MaterialCategoryNode]], categoryID: (TrainingMaterial) -> String?
+    ) -> [String: IndexedMaterial] {
+        var index: [String: IndexedMaterial] = [:]
+        for material in materials {
+            let path = categoryID(material).flatMap { paths[$0] } ?? []
+            let fields = [material.title, material.coachName, material.category] + path.map(\.title)
+            index[material.id] = IndexedMaterial(categoryIDs: path.map(\.id),
+                                                  searchText: fields.map(Self.normalized).joined(separator: " "))
+        }
+        return index
+    }
 
     private static func normalized(_ value: String) -> String {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)

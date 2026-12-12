@@ -71,8 +71,52 @@ struct MaterialCatalogTests {
         #expect(counts[try #require(catalog.path(for: restrictedKnown.category).last?.id)] == nil)
     }
 
-    private func material(id: String, category: String, title: String, coach: String = "Анна") -> TrainingMaterial {
-        TrainingMaterial(id: id, coachId: "coach", coachName: coach, title: title,
-                         url: "https://youtu.be/example", category: category, groupIds: [], createdAt: "")
+    @Test
+    func keepsTrainerCategoriesDistinctAndOrdersSiblingsByPosition() throws {
+        let primary = MaterialCategory(id: "guard", coachId: "anna", coachName: "Анна", name: "Гард", position: 0)
+        let secondary = MaterialCategory(id: "standing", coachId: "anna", coachName: "Анна", name: "Стойка", position: 1)
+        let passes = MaterialCategory(id: "passes", coachId: "anna", coachName: "Анна", name: "Проходы", parentId: "guard", position: 1)
+        let sweeps = MaterialCategory(id: "sweeps", coachId: "anna", coachName: "Анна", name: "Свитпы", parentId: "guard", position: 0)
+        let other = MaterialCategory(id: "other", coachId: "petr", coachName: "Пётр", name: "Гард", position: 0)
+        let wrongParent = MaterialCategory(id: "wrong", coachId: "petr", coachName: "Пётр", name: "Скрытая", parentId: "guard", position: 2)
+        let visible = material(id: "1", category: "Прошлое название", title: "Проход", coachId: "anna", categoryId: "passes")
+        let another = material(id: "2", category: "Гард", title: "Подборка", coach: "Пётр", coachId: "petr", categoryId: "other")
+        let restricted = material(id: "3", category: "Гард", title: "Проверка", coachId: "anna", categoryId: "guard")
+        let catalog = MaterialCatalog(materials: [visible, another], categories: [wrongParent, other, secondary, passes, primary, sweeps])
+        let root = try #require(catalog.node(id: "guard"))
+
+        #expect(catalog.roots.map(\.id) == ["guard", "standing", "other"])
+        #expect(root.children.map(\.id) == ["sweeps", "passes"])
+        #expect(catalog.path(for: visible).map(\.id) == ["guard", "passes"])
+        #expect(catalog.path(for: another).map(\.id) == ["other"])
+        #expect(catalog.matching([visible, another, restricted], category: root) == [visible])
+        #expect(catalog.matches(visible, query: "Анна Гард проходы"))
+        #expect(catalog.counts(for: [visible, visible, restricted]) == ["guard": 1, "passes": 1])
+        #expect(catalog.node(id: "wrong") == nil)
+    }
+
+    @Test
+    func scopesLegacyLabelsAndDoesNotUseForeignCategoryIDs() throws {
+        let primary = MaterialCategory(id: "annas-guard", coachId: "anna", coachName: "Анна", name: "Гард", position: 0)
+        let legacy = material(id: "1", category: "Гард", title: "Урок", coachId: "anna")
+        let another = material(id: "2", category: "Гард", title: "Урок", coach: "Пётр", coachId: "petr", categoryId: primary.id)
+        let catalog = MaterialCatalog(materials: [legacy, another], categories: [primary])
+        let first = try #require(catalog.path(for: legacy).last)
+        let second = try #require(catalog.path(for: another).last)
+
+        #expect(first.id != second.id)
+        #expect(first.coachId == "anna")
+        #expect(second.coachId == "petr")
+        #expect(first.categoryId == nil)
+        #expect(second.categoryId == nil)
+        #expect(catalog.path(for: "Гард").isEmpty)
+        #expect(catalog.counts(for: [legacy, another])[primary.id] == nil)
+    }
+
+    private func material(
+        id: String, category: String, title: String, coach: String = "Анна", coachId: String = "coach", categoryId: String? = nil
+    ) -> TrainingMaterial {
+        TrainingMaterial(id: id, coachId: coachId, coachName: coach, title: title,
+                         url: "https://youtu.be/M7lc1UVf-VE", category: category, categoryId: categoryId, groupIds: [], createdAt: "")
     }
 }
