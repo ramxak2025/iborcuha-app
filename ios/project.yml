@@ -1,0 +1,62 @@
+name: iBorcuha
+options:
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  BorcuhaCore:
+    path: Packages/BorcuhaCore
+configs:
+  Debug: debug
+  Release: release
+  Distribution: release
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "9"
+targets:
+  iBorcuha:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: BorcuhaCore
+    configFiles:
+      Debug: Configuration/Debug.xcconfig
+      Release: Configuration/Release.xcconfig
+      Distribution: Configuration/Distribution.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.iborcuha.app
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": Configuration/Push.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": Configuration/HealthKit.entitlements
+        INFOPLIST_FILE: Configuration/Info.plist
+        INFOPLIST_PREPROCESS: YES
+        DEVELOPMENT_LANGUAGE: ru
+  BorcuhaCoreTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Packages/BorcuhaCore/Tests/BorcuhaCoreTests
+    dependencies:
+      - package: BorcuhaCore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: ru.iborcuha.app.core-tests
+schemes:
+  iBorcuha:
+    build:
+      targets:
+        iBorcuha: all
+    test:
+      targets:
+        - BorcuhaCoreTests
+    run:
+      config: Debug
+    archive:
+      config: Release

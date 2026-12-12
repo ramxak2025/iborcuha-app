@@ -1,173 +1,68 @@
-# iBorcuha
+# Matori
 
-SaaS-платформа для тренеров и учеников единоборств. Управление группами, учениками, финансами, турнирами, посещаемостью, материалами и push-уведомлениями.
+Matori — нативное приложение для iPhone с iOS 18 и новее. Тренеры ведут группы, расписание, посещаемость и ручной учёт оплат. Спортсмены подключаются к тренерам по приглашению, отмечаются на занятии по QR, просматривают материалы и ведут историю веса, поясов и достижений. Объявления адресуются группам. Раздел турниров пока служит заглушкой.
 
-## Стек технологий
+Без подтверждённой сессии Matori сразу показывает форму входа по почте и паролю. При обычном повторном запуске приложение проверяет сохранённый сеанс и открывает главную спортсмена или тренера. С главной обеим ролям доступен таймер раундов. Подготовка, работа, отдых, число раундов и сохранённые программы настраиваются на iPhone. Сигналы при блокировке включаются в настройках таймера с разрешения пользователя.
 
-| Слой | Технологии |
-|------|------------|
-| Web | React 19 + Vite 7 + Tailwind CSS 4 (SPA, PWA) |
-| Mobile | React Native / Expo SDK 52 (12 экранов) |
-| Backend | Express 5, PostgreSQL (pg), JWT, bcryptjs, sharp, web-push |
-| Безопасность | helmet, express-rate-limit, AES-256-GCM, audit logging, XSS-санитизация |
-| Deploy | Vercel (serverless) или VDS (PM2 + Nginx) |
+На экране входа логотип Matori расположен на фоне локального фильма о поясе и кимоно. При вводе данных форма освобождает место для клавиатуры. Ссылка «Забыли пароль?» открывает восстановление доступа, а «Создать аккаунт» — анкету регистрации. В одной анкете пользователь выбирает «Спортсмен» или «Тренер», вводит имя, почту и пароль. До отправки роль можно поменять с сохранением заполненных полей. После отправки адрес подтверждается по ссылке из письма. Телефон можно добавить позже в профиле.
 
-## Быстрый старт
+В «Прогрессе» спортсмен может подключить Apple «Здоровье», чтобы видеть шаги и дистанцию ходьбы и бега за сегодня и шесть предыдущих дней. Показатели обрабатываются на iPhone. В «Материалах» обе роли могут искать видео и переходить от раздела к конкретной технике. Аудиторию каждого видео определяет тренер.
 
-### 1. Установка зависимостей
+До ребрендинга приложение называлось iBorcuha. Схема сборки Xcode, идентификатор `ru.iborcuha.app` и ссылки `iborcuha://` относятся к той же установке. Действующие аккаунты подходят для входа в Matori.
 
-```bash
-npm install
-```
+Сервер использует Node.js 22, Fastify и PostgreSQL. Веб-панель владельца поддерживает управление клубами. Сервер и панель новой версии размещаются на Beget; автоматические сборки устаревшей интеграции Vercel отключены. Мобильное приложение написано на Swift, без React Native и Flutter.
 
-### 2. Настройка переменных окружения
+## Запуск локально
 
-Скопируйте `.env.example` в `.env` и заполните:
+1. Установите Xcode с iOS Simulator, XcodeGen, Node.js 22+ и PostgreSQL 16+.
+2. Создайте отдельную локальную базу для разработки. Пример с Docker:
 
-```bash
-cp .env.example .env
-```
+   ~~~sh
+   docker run --rm --name iborcuha-dev-db -p 127.0.0.1:5432:5432 \
+     -e POSTGRES_USER=iborcuha -e POSTGRES_PASSWORD=local-dev \
+     -e POSTGRES_DB=iborcuha_dev -d postgres:16
+   ~~~
 
-```env
-# PostgreSQL
-DATABASE_URL=postgresql://iborcuha:YOUR_PASSWORD@localhost:5432/iborcuha
+3. Из каталога `server/` установите зависимости, примените миграции и запустите API.
 
-# JWT (обязательно сменить в продакшене)
-JWT_SECRET=change-me-to-random-string-64-chars
+   ~~~sh
+   export NODE_ENV=development HOST=127.0.0.1 PORT=3100
+   export DATABASE_URL=postgresql://iborcuha:local-dev@127.0.0.1:5432/iborcuha_dev
+   export PUBLIC_ORIGIN=http://localhost:3100
+   export APP_SECRET="$(openssl rand -hex 32)"
+   export DEV_MAIL_DIRECTORY="$(mktemp -d)"
+   npm ci
+   npm run build
+   npm run migrate
+   npm run worker &
+   npm start
+   ~~~
 
-# Сервер
-PORT=3000
+   Локальный обработчик сохраняет тестовые письма в `DEV_MAIL_DIRECTORY`. Откройте ссылку из такого письма в браузере симулятора или передайте её приложению через `iborcuha://`. Для подтверждения на другом устройстве понадобится пароль, введённый при регистрации.
 
-# CORS (необязательно, для dev)
-CORS_ORIGIN=http://localhost:5173
+4. Из корня репозитория сгенерируйте проект и откройте его в Xcode.
 
-# Шифрование паролей (AES-256-GCM)
-ENCRYPTION_KEY=your-encryption-key-32-chars-min
+   ~~~sh
+   xcodegen generate --spec ios/project.yml
+   open ios/iBorcuha.xcodeproj
+   ~~~
 
-# Push-уведомления (VAPID)
-VAPID_PUBLIC_KEY=...
-VAPID_PRIVATE_KEY=...
-```
+   Схема `iBorcuha` в Debug обращается к `http://localhost:3100/api/v1`. Для командной сборки с рабочим Keychain следуйте [инструкции подписи](docs/NATIVE_BUILD.md).
 
-### 3. Запуск в режиме разработки
+## Проверки
 
-Фронтенд (Vite dev server):
-```bash
-npm run dev
-```
+- `swift test --package-path ios/Packages/BorcuhaCore` проверяет клиент API, восстановление сессии, фазы таймера, календарные дни активности и каталог материалов.
+- `npm test` из `server/` запускает серверные проверки на PostgreSQL. Задайте `TEST_DATABASE_URL` с именем отдельной базы, оканчивающимся на `_test`. Проверки создают и удаляют собственную временную схему. Для релиза Matori успешно прошли все 12 проверок TAP.
+- [GitHub Actions](.github/workflows/ci.yml) запускает проверки API на PostgreSQL, тесты Swift Core и сборку приложения для iOS Simulator.
 
-Бэкенд (Express, порт 3000):
-```bash
-npm run server
-```
+## Развёртывание
 
-При первом запуске сервер автоматически создаст таблицы в PostgreSQL и добавит seed-данные.
+На VDS работают API, панель владельца и публичная справка Matori. Сборка 1.0 (8) доступна во внутренней группе TestFlight. Для первой публичной версии в App Store Connect выбрана сборка 1.0 (3). [TestFlight](docs/TESTFLIGHT.md) · [Поддержка](https://62.217.182.252/support) · [Конфиденциальность](https://62.217.182.252/privacy) · [Состояние сервиса](https://62.217.182.252/healthz)
 
-## Сборка и деплой
+Письма отправляются через `hello@iborcuha.ru`. Профиль сборки TestFlight включает Push Notifications и HealthKit. На VDS настроен ключ APNs Production. Проверка доставки уведомления на физический iPhone ещё предстоит. [Настройка почты](docs/MAIL_SETUP.md) · [Результаты проверок](docs/VERIFICATION.md)
 
-### Vercel
-
-Проект настроен через `vercel.json`. API работает как serverless function (`api/index.js`).
-
-```bash
-vercel deploy
-```
-
-### VDS (PM2 + Nginx)
-
-```bash
-# Сборка + запуск
-npm run start
-
-# Или через PM2
-pm2 start ecosystem.config.cjs
-```
-
-Пример конфигурации Nginx в файле `nginx.conf.example`.
-
-## Структура проекта
-
-```
-gbo/
-├── src/                    # Web-приложение (React)
-│   ├── pages/              # Страницы (21 файл)
-│   ├── components/         # UI-компоненты
-│   ├── context/            # React Context (Auth, Data, Theme)
-│   └── utils/              # API-клиент, хелперы
-├── server/                 # Backend (Express)
-│   ├── routes/             # API-маршруты (auth, data, push, upload, health)
-│   ├── middleware/          # security, audit, crypto, errorHandler, validate
-│   ├── schema.sql          # Схема БД (15 таблиц + audit_log)
-│   ├── auth.js             # JWT-авторизация
-│   ├── db.js               # PostgreSQL connection pool
-│   ├── seed.js             # Начальные данные
-│   └── uploads/            # Загруженные файлы
-├── mobile/                 # Мобильное приложение (Expo)
-│   └── src/screens/        # 12 экранов
-├── api/                    # Vercel serverless entry point
-├── public/                 # Статика (иконки, manifest, sw.js)
-├── vercel.json             # Конфигурация Vercel
-├── ecosystem.config.cjs    # Конфигурация PM2
-├── nginx.conf.example      # Пример Nginx
-└── deploy.sh               # Скрипт деплоя
-```
-
-## Доступные скрипты
-
-| Скрипт | Описание |
-|--------|----------|
-| `npm run dev` | Запуск Vite dev server (HMR) |
-| `npm run build` | Сборка фронтенда в `dist/` |
-| `npm run server` | Запуск Express backend |
-| `npm run start` | Сборка + запуск сервера |
-| `npm run lint` | Проверка ESLint |
-| `npm run test` | Запуск тестов (Vitest) |
-| `npm run preview` | Предпросмотр сборки |
-
-## Переменные окружения
-
-| Переменная | Описание | Обязательна |
-|------------|----------|-------------|
-| `DATABASE_URL` | Connection string PostgreSQL | Да |
-| `JWT_SECRET` | Секрет для подписи JWT-токенов | Да |
-| `PORT` | Порт сервера (по умолчанию 3000) | Нет |
-| `CORS_ORIGIN` | Разрешённый origin для CORS | Нет |
-| `ENCRYPTION_KEY` | Ключ шифрования AES-256-GCM | Рекомендуется |
-| `VAPID_PUBLIC_KEY` | Публичный ключ VAPID для push | Для push |
-| `VAPID_PRIVATE_KEY` | Приватный ключ VAPID для push | Для push |
-| `NODE_ENV` | Окружение (development / production) | Нет |
-| `DB_SSL` | Включить SSL для БД (true/false) | Нет |
-
-## Мобильное приложение
-
-Мобильное приложение находится в директории `mobile/` и работает на Expo SDK 52.
-
-```bash
-cd mobile
-npm install
-npm start
-```
-
-Подробная инструкция по сборке APK: `mobile/BUILD_APK.md`.
-
-### Поддерживаемые экраны
-
-Login, Dashboard, Team, StudentDetail, Groups, Tournaments, TournamentDetail, Cash, Materials, Profile, AddStudent, NotificationSettings
-
-## Роли пользователей
-
-- **superadmin** — полный доступ: управление тренерами, клубами, турнирами, одобрение регистраций
-- **trainer** — управление своими учениками, группами, финансами, материалами, внутренними турнирами
-- **student** — просмотр своих данных, турниров, материалов, настроек уведомлений
-
-## Документация
-
-- [API.md](./API.md) — справочник API-эндпоинтов
-- [SECURITY.md](./SECURITY.md) — механизмы безопасности
-- [CHANGELOG.md](./CHANGELOG.md) — история изменений
-- [PARITY.md](./PARITY.md) — паритет веб/мобильное приложение
-- [AUDIT.md](./AUDIT.md) — полный отчёт аудита
-
-## Лицензия
-
-Проприетарное ПО. Все права защищены.
+- [Развёртывание, PostgreSQL и резервные копии](deploy/README.md)
+- [Настройка и тестирование API](server/README.md)
+- [Временный HTTPS на VDS](docs/INFRASTRUCTURE.md)
+- [Сборка и подпись iOS](docs/NATIVE_BUILD.md)
+- [Архитектура и API](docs/ARCHITECTURE.md)

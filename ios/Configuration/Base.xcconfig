@@ -1,0 +1,3 @@
+// Use slash expansion to keep the HTTPS URL out of xcconfig comment syntax.
+SLASH = /
+BORCUHA_API_BASE_URL =

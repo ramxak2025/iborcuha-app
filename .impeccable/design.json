@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-08T20:33:44Z",
+  "title": "Design System: Matori",
+  "extensions": {
+    "colorMeta": {
+      "violet": {
+        "role": "primary",
+        "displayName": "Violet"
+      },
+      "graphite": {
+        "role": "neutral",
+        "displayName": "Graphite"
+      },
+      "ivory": {
+        "role": "neutral",
+        "displayName": "Ivory"
+      },
+      "light-violet": {
+        "role": "primary",
+        "displayName": "Light Violet"
+      },
+      "on-violet": {
+        "role": "neutral",
+        "displayName": "Текст на Violet"
+      },
+      "web-surface-light": {
+        "role": "neutral",
+        "displayName": "Светлая веб-поверхность"
+      },
+      "web-surface-dark": {
+        "role": "neutral",
+        "displayName": "Тёмная веб-поверхность"
+      },
+      "web-secondary-light": {
+        "role": "neutral",
+        "displayName": "Вторичный текст на светлом фоне"
+      },
+      "web-secondary-dark": {
+        "role": "neutral",
+        "displayName": "Вторичный текст на тёмном фоне"
+      }
+    },
+    "typographyMeta": {
+      "brand-title": {
+        "displayName": "Фирменный заголовок",
+        "purpose": "Golos Text 600, семантическое масштабирование в iOS."
+      },
+      "section-title": {
+        "displayName": "Заголовок раздела",
+        "purpose": "Golos Text 500."
+      },
+      "web-body": {
+        "displayName": "Текст веб-сервиса",
+        "purpose": "Golos Text 400."
+      }
+    },
+    "motion": [
+      {
+        "name": "selected-day",
+        "value": "spring 0.30s / 0.85",
+        "purpose": "Перемещение дня с альтернативой Reduce Motion."
+      },
+      {
+        "name": "session-and-membership",
+        "value": "iOS zoom",
+        "purpose": "Системный переход к занятию или абонементу."
+      },
+      {
+        "name": "attendance-change",
+        "value": "spring 0.26s / 0.83",
+        "purpose": "Подтверждённая отметка с альтернативой Reduce Motion."
+      }
+    ]
+  },
+  "components": [],
+  "narrative": {
+    "overview": "Matori связывает спортсмена, тренера и клуб вокруг фактической тренировки. Мастер-логотип, четыре фирменных цвета и Golos Text определены Brand Kit 1.0.",
+    "keyCharacteristics": [
+      "Две встречные ленты",
+      "Мастер-надпись с оптическими интервалами",
+      "Violet, Graphite, Ivory и Light Violet",
+      "Нативные роли iOS и непрозрачные данные",
+      "Пять вкладок по роли"
+    ],
+    "dos": [
+      "Сохранять свободное поле мастер-файлов.",
+      "Помещать один фрагмент в отдельную от текста область.",
+      "Подтверждать результат работы данными сервера."
+    ],
+    "donts": []
+  }
+}
