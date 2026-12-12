@@ -28,8 +28,19 @@ struct TournamentCalendarScreen: View {
         return events.filter { $0.startsOn < next && ($0.endsOn ?? $0.startsOn) >= first }
     }
     private var visibleEvents: [TournamentEvent] {
-        guard let selectedDay else { return monthEvents }
-        return monthEvents.filter { $0.startsOn <= selectedDay && ($0.endsOn ?? $0.startsOn) >= selectedDay }
+        let now = Date.now
+        let currentMonth = CompetitionDates.calendar.isDate(month, equalTo: now, toGranularity: .month)
+        let focusDay = selectedDay ?? CompetitionDates.day(currentMonth ? now : month)
+        func runsOnFocusDay(_ item: TournamentEvent) -> Bool {
+            item.startsOn <= focusDay && (item.endsOn ?? item.startsOn) >= focusDay
+        }
+        func order(_ item: TournamentEvent) -> (String, Int, String, String, String) {
+            let day = runsOnFocusDay(item) ? focusDay : item.startsOn
+            let artworkOrder = TournamentPosterAsset(item) == nil ? 1 : 0
+            return (day, artworkOrder, item.startsOn, item.title, item.id)
+        }
+        let relevant = selectedDay == nil ? monthEvents : monthEvents.filter(runsOnFocusDay)
+        return relevant.sorted { order($0) < order($1) }
     }
 
     var body: some View {
@@ -206,7 +217,8 @@ struct TournamentCalendarScreen: View {
         }
         .buttonStyle(TournamentCardButtonStyle()).accessibilityLabel(item.title)
         .accessibilityValue([dates, sports, placeOrSource].filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityHint("Открывает подробности турнира в Matori").accessibilityIdentifier("tournaments.event.\(item.id)")
+        .accessibilityHint(TournamentPosterAsset(item) == nil ? "Открывает подробности турнира в Matori" : "Открывает подробности турнира и официальную афишу")
+        .accessibilityIdentifier("tournaments.event.\(item.id)")
     }
 
     private var sourceSheet: some View {

@@ -4,7 +4,9 @@ import SwiftUI
 struct TournamentEventCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var stampWidth: CGFloat = 88
+    @State private var poster = TournamentPosterPreview()
     let event: TournamentEvent
+    private var asset: TournamentPosterAsset? { TournamentPosterAsset(event) }
 
     private var sports: String {
         event.sports.map { $0 == "bjj" ? "BJJ" : CompetitionDates.sport($0) }.joined(separator: " · ")
@@ -12,35 +14,57 @@ struct TournamentEventCard: View {
 
     var body: some View {
         Group {
-            if typeSize >= .xxLarge {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(CompetitionDates.range(from: event.startsOn, to: event.endsOn))
-                        .font(.headline.monospacedDigit()).foregroundStyle(TrainingStyle.posterInk)
-                        .padding(.horizontal, 15).padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading).background(TrainingStyle.posterSurface)
-                    summary
-                }
-            } else {
-                HStack(alignment: .top, spacing: 0) {
-                    dateStamp
-                        .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 25)
-                        .frame(width: stampWidth, alignment: .topLeading)
-                    summary
-                }
-                .background(alignment: .leading) {
-                    TrainingStyle.posterSurface.frame(width: stampWidth)
-                        .overlay(alignment: .bottomTrailing) {
-                            Image("BrandRibbon").resizable().renderingMode(.original).scaledToFit()
-                                .frame(width: 32, height: 18).offset(x: 4).accessibilityHidden(true)
-                        }
-                        .clipped()
-                }
-            }
+            if let image = poster.image(for: asset) { posterCard(image) }
+            else { dateCard }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(TrainingStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .task(id: asset) { await poster.load(asset) }
+    }
+
+    @ViewBuilder private func posterCard(_ image: CGImage) -> some View {
+        let portrait = image.height > image.width
+        if portrait && typeSize < .xxLarge {
+            HStack(alignment: .center, spacing: 0) {
+                TournamentPosterArtwork(image: image, maximumHeight: 168)
+                    .frame(width: 124)
+                summary(includesDate: true)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                TournamentPosterArtwork(image: image, maximumHeight: 182)
+                summary(includesDate: true)
+            }
+        }
+    }
+
+    @ViewBuilder private var dateCard: some View {
+        if typeSize >= .xxLarge {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(CompetitionDates.range(from: event.startsOn, to: event.endsOn))
+                    .font(.headline.monospacedDigit()).foregroundStyle(TrainingStyle.posterInk)
+                    .padding(.horizontal, 15).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading).background(TrainingStyle.posterSurface)
+                summary(includesDate: false)
+            }
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                dateStamp
+                    .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 25)
+                    .frame(width: stampWidth, alignment: .topLeading)
+                summary(includesDate: false)
+            }
+            .background(alignment: .leading) {
+                TrainingStyle.posterSurface.frame(width: stampWidth)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image("BrandRibbon").resizable().renderingMode(.original).scaledToFit()
+                            .frame(width: 32, height: 18).offset(x: 4).accessibilityHidden(true)
+                    }
+                    .clipped()
+            }
+        }
     }
 
     @ViewBuilder private var dateStamp: some View {
@@ -71,11 +95,14 @@ struct TournamentEventCard: View {
         }
     }
 
-    private var summary: some View {
+    private func summary(includesDate: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !sports.isEmpty {
-                Text(sports).font(.caption.weight(.semibold)).foregroundStyle(TrainingStyle.action)
-            }
+            if includesDate {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) { dateLabel; sportLabel }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 2) { dateLabel; sportLabel }
+                }
+            } else { sportLabel }
             Text(event.title)
                 .font(TrainingStyle.display(.title3)).foregroundStyle(.primary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 3).fixedSize(horizontal: false, vertical: true)
@@ -90,6 +117,16 @@ struct TournamentEventCard: View {
         }
         .multilineTextAlignment(.leading).padding(14).frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    private var dateLabel: some View {
+        Text(CompetitionDates.range(from: event.startsOn, to: event.endsOn))
+            .font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(.primary)
+    }
+
+    @ViewBuilder private var sportLabel: some View {
+        if !sports.isEmpty { Text(sports).font(.caption.weight(.semibold)).foregroundStyle(TrainingStyle.action) }
+    }
+
 }
 
 struct TournamentCardButtonStyle: ButtonStyle {
@@ -106,14 +143,18 @@ struct TournamentCardButtonStyle: ButtonStyle {
 struct TournamentDetailScreen: View {
     private enum Status { case loading, available, missing, failed(String) }
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var details: TournamentDetail?
+    @State private var poster = TournamentPosterPreview()
+    @State private var presentedPoster: TournamentPosterPresentation?
     @State private var status = Status.loading
     @State private var generation = UUID()
     let event: TournamentEvent
 
     private var current: TournamentEvent { details?.event ?? event }
+    private var asset: TournamentPosterAsset? { TournamentPosterAsset(current) }
     private var sports: String { current.sports.map(CompetitionDates.sport).joined(separator: " · ") }
     private var readableFacts: [TournamentFact] {
         (details?.facts ?? []).filter { !$0.label.trimmed.isEmpty && !$0.value.trimmed.isEmpty }
@@ -125,7 +166,12 @@ struct TournamentDetailScreen: View {
 
     var body: some View {
         SportPage {
-            heading
+            if let asset {
+                VStack(alignment: .leading, spacing: 10) {
+                    posterButton(asset)
+                    heading
+                }
+            } else { heading }
             publication
             participation
             links
@@ -134,8 +180,42 @@ struct TournamentDetailScreen: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .task(id: scenePhase) { if scenePhase == .active { await load() } }
+        .task(id: asset) { await poster.load(asset) }
+        .fullScreenCover(item: $presentedPoster) { TournamentPosterViewer(poster: $0) }
         .refreshable { await load() }
         .onDisappear { generation = UUID() }
+    }
+
+    private func posterButton(_ asset: TournamentPosterAsset) -> some View {
+        let image = poster.image(for: asset)
+        return Button {
+            var change = Transaction()
+            change.disablesAnimations = reduceMotion
+            withTransaction(change) {
+                presentedPoster = TournamentPosterPresentation(eventID: current.id, asset: asset, title: current.title, thumbnail: image)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                if let image { TournamentPosterArtwork(image: image, maximumHeight: 285) }
+                HStack(spacing: 8) {
+                    if image == nil, !poster.failed { ProgressView().accessibilityHidden(true) }
+                    Label("Открыть афишу", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(TrainingStyle.action)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                if image == nil, poster.failed {
+                    Text("Миниатюра не загрузилась. Можно открыть оригинал.")
+                        .font(.caption).foregroundStyle(TrainingStyle.secondaryText).padding([.horizontal, .bottom], 12)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(TournamentCardButtonStyle())
+        .accessibilityLabel("Открыть афишу турнира \(current.title)")
+        .accessibilityHint("Полноэкранный просмотр с увеличением").accessibilityIdentifier("tournaments.detail.poster")
     }
 
     private var heading: some View {
@@ -143,7 +223,7 @@ struct TournamentDetailScreen: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if !sports.isEmpty { Text(sports).font(.subheadline.weight(.semibold)).foregroundStyle(TrainingStyle.action) }
                 Spacer(minLength: 0)
-                if !typeSize.isAccessibilitySize {
+                if asset == nil && !typeSize.isAccessibilitySize {
                     Image("BrandRibbon").resizable().renderingMode(.original).scaledToFit()
                         .frame(width: 45, height: 24).accessibilityHidden(true)
                 }
