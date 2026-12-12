@@ -1,5 +1,11 @@
 # Внутренний TestFlight
 
+## Matori 1.0 (10)
+
+Сборка добавила календарь турниров, категории тренера, подборки для групп на выбранный день и встроенные плееры YouTube и VK. Архив собран из коммита `3b999b3`, SHA-256 IPA — `95eb8b5c9680de69fcb7e21f0d8ac9b1dc6f2cf63af7be3c003e1ef2dcec4583`. UUID бинарника arm64 и dSYM — `6EFDD331-540A-3340-94CD-D6A8AC6C8644`.
+
+Apple приняла сборку 12 декабря 2026 года в 20:59:56 МСК. Идентификатор — `d7d379ff-c47b-4109-a44f-026441dcaf61`. Подтверждены `COMPLETE`, `VALID` и `IN_BETA_TESTING` в группе «Внутреннее тестирование» с одним участником. Сохранены русские инструкции «Что тестировать». Предупреждение Apple 90725 касается перехода на iOS 27 SDK с апреля 2027 года. [Группа и сборки в App Store Connect](https://appstoreconnect.apple.com/apps/6843556311/testflight)
+
 Для Matori используйте [существующую запись в App Store Connect](https://appstoreconnect.apple.com/apps/6843556311/testflight), созданную под именем iBorcuha. Bundle ID приложения `ru.iborcuha.app`, команда Apple Developer `98SHYK65HQ`.
 
 Для сборок с Apple Health используйте профиль App Store Connect `iBorcuha App Store HealthKit`. В нём подтверждены базовый entitlement HealthKit, `aps-environment = production` и прежние идентификаторы приложения, команды и групп Keychain. Профиль подписан тем же сертификатом Apple Distribution. После включения HealthKit Apple пометила прежний профиль `iBorcuha App Store` как `INVALID`. Номер сборки должен быть новым для версии приложения.
