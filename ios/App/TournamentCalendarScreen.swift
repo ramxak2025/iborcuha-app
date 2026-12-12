@@ -2,6 +2,9 @@ import BorcuhaCore
 import SwiftUI
 
 struct TournamentCalendarScreen: View {
+    @Namespace private var eventTransition
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
@@ -179,9 +182,8 @@ struct TournamentCalendarScreen: View {
                 let title = selectedDay == nil ? "На этот месяц пока нет турниров" : "На этот день пока нет турниров"
                 EmptyRow(title: title, description: "Выберите другой месяц или вид спорта.")
             } else {
-                ForEach(entries, id: \.id) { item in
-                    eventRow(item)
-                    if item.id != entries.last?.id { Divider() }
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(entries) { item in eventCard(item) }
                 }
             }
         }
@@ -191,28 +193,20 @@ struct TournamentCalendarScreen: View {
         Button("Весь месяц") { selectedDay = nil }.buttonStyle(TrainingTextButtonStyle())
     }
 
-    private func eventRow(_ item: TournamentEvent) -> some View {
-        let dates = CompetitionDates.range(from: item.startsOn, to: item.endsOn)
-        let categories = item.sports.map(CompetitionDates.sport).joined(separator: " · ")
-        let organizer = item.organizer?.trimmed
-        let names = [organizer?.isEmpty == false && organizer != item.sourceName ? organizer : nil, item.sourceName].compactMap { $0 }.joined(separator: " · ")
-        return Link(destination: item.sourceURL) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(dates).font(.subheadline.weight(.semibold)).foregroundStyle(TrainingStyle.action)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(item.title).font(TrainingStyle.display(.title3)).foregroundStyle(.primary)
-                    Spacer(minLength: 4)
-                    Image(systemName: "arrow.up.right").font(.subheadline.weight(.semibold)).foregroundStyle(TrainingStyle.action).accessibilityHidden(true)
-                }
-                if let location = item.location?.trimmed, !location.isEmpty {
-                    Label(location, systemImage: "mappin").font(.subheadline).foregroundStyle(.primary)
-                }
-                if !categories.isEmpty { Text(categories).font(.subheadline).foregroundStyle(TrainingStyle.secondaryText) }
-                if !names.isEmpty { Text(names).font(.caption.weight(.medium)).foregroundStyle(TrainingStyle.secondaryText) }
-            }
-            .padding(.vertical, 9).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).multilineTextAlignment(.leading).contentShape(Rectangle())
+    private func eventCard(_ item: TournamentEvent) -> some View {
+        let dates = CompetitionDates.fullRange(from: item.startsOn, to: item.endsOn)
+        let sports = item.sports.map(CompetitionDates.sport).joined(separator: ", ")
+        let placeOrSource = item.location?.optionalValue ?? item.sourceName
+        return NavigationLink {
+            TournamentDetailScreen(event: item)
+                .trainingZoom(id: item.id, in: eventTransition, enabled: !reduceMotion && !voiceOver)
+        } label: {
+            TournamentEventCard(event: item)
+                .matchedTransitionSource(id: item.id, in: eventTransition)
         }
-        .buttonStyle(.plain).accessibilityHint("Открывает страницу турнира").accessibilityIdentifier("tournaments.event.\(item.id)")
+        .buttonStyle(TournamentCardButtonStyle()).accessibilityLabel(item.title)
+        .accessibilityValue([dates, sports, placeOrSource].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityHint("Открывает подробности турнира в Matori").accessibilityIdentifier("tournaments.event.\(item.id)")
     }
 
     private var sourceSheet: some View {
@@ -272,7 +266,7 @@ struct TournamentCalendarScreen: View {
     }
 }
 
-private enum CompetitionDates {
+enum CompetitionDates {
     static let calendar: Calendar = {
         var result = Calendar(identifier: .gregorian)
         result.firstWeekday = 2
@@ -293,6 +287,8 @@ private enum CompetitionDates {
         let name = formatted(value, with: .dateTime.month(.wide).year())
         return name.prefix(1).uppercased() + name.dropFirst()
     }
+    static func shortMonth(_ value: Date) -> String { formatted(value, with: .dateTime.month(.abbreviated)) }
+    static func shortDay(_ value: Date) -> String { formatted(value, with: .dateTime.day().month(.abbreviated)) }
     static func writtenDay(_ value: Date) -> String { formatted(value, with: .dateTime.day().month(.wide)) }
     static func syncDate(_ value: Date) -> String { formatted(value, with: .dateTime.day().month(.abbreviated).hour().minute()) }
     static func range(from start: String, to end: String?) -> String {
@@ -303,6 +299,18 @@ private enum CompetitionDates {
         }
         return "\(writtenDay(first)) – \(writtenDay(last))"
     }
+    static func fullRange(from start: String, to end: String?) -> String {
+        guard let first = parse(start) else { return start }
+        let style = Date.FormatStyle.dateTime.day().month(.wide).year()
+        guard let end, end != start, let last = parse(end) else { return formatted(first, with: style) }
+        let final = formatted(last, with: style)
+        if calendar.isDate(first, equalTo: last, toGranularity: .month) {
+            return "\(calendar.component(.day, from: first))–\(final)"
+        }
+        let initial = calendar.isDate(first, equalTo: last, toGranularity: .year) ? writtenDay(first) : formatted(first, with: style)
+        return "\(initial) – \(final)"
+    }
+
     static func sport(_ id: String) -> String {
         switch id {
         case "bjj": "Бразильское джиу-джитсу"

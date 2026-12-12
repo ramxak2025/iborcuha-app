@@ -169,6 +169,10 @@ extension BorcuhaClient {
         try await authorized("GET", ["tournaments"])
     }
 
+    public func tournamentDetail(id: String) async throws -> TournamentDetail {
+        try await authorized("GET", ["tournaments", id])
+    }
+
     public func announcements(role: Role) async throws -> [Announcement] {
         try await roleList("announcements", role: role)
     }

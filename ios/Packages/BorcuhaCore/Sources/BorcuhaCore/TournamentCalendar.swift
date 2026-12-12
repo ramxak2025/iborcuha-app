@@ -77,3 +77,47 @@ public struct TournamentSourceStatus: Codable, Sendable, Equatable, Identifiable
         self.isStale = isStale
     }
 }
+
+public struct TournamentFact: Codable, Sendable, Equatable {
+    public let label: String
+    public let value: String
+
+    public init(label: String, value: String) {
+        self.label = label
+        self.value = value
+    }
+}
+
+public struct TournamentDetail: Codable, Sendable, Equatable {
+    public let event: TournamentEvent
+    public let facts: [TournamentFact]
+    public let registrationURL: URL?
+
+    public init?(event: TournamentEvent, facts: [TournamentFact], registrationURL: URL? = nil) {
+        if let registrationURL {
+            guard let components = URLComponents(url: registrationURL, resolvingAgainstBaseURL: false),
+                  components.scheme?.lowercased() == "https", let host = components.host,
+                  host.contains("."), components.user == nil, components.password == nil,
+                  components.port == nil || components.port == 443 else { return nil }
+        }
+        self.event = event
+        self.facts = facts
+        self.registrationURL = registrationURL
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case event, facts, registrationURL
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let url = try container.decodeIfPresent(URL.self, forKey: .registrationURL)
+        guard let detail = try Self(event: container.decode(TournamentEvent.self, forKey: .event),
+                                    facts: container.decode([TournamentFact].self, forKey: .facts),
+                                    registrationURL: url) else {
+            throw DecodingError.dataCorruptedError(forKey: .registrationURL, in: container,
+                                                   debugDescription: "Expected an absolute HTTPS registration URL")
+        }
+        self = detail
+    }
+}

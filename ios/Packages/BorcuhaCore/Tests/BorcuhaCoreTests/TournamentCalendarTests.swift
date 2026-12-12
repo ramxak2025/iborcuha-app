@@ -27,6 +27,29 @@ struct TournamentCalendarTests {
         }
     }
 
+    @Test
+    func decodesStructuredDetailsAndOptionalRegistration() throws {
+        let url = "https://shakasports.com/reg/2306"
+        let detail = try JSONDecoder().decode(TournamentDetail.self, from: detailFixture(registration: "\"\(url)\""))
+        #expect(detail.facts == [.init(label: "Участники", value: "Дети и взрослые")])
+        #expect(detail.registrationURL?.absoluteString == url)
+        #expect(try JSONDecoder().decode(TournamentDetail.self, from: detailFixture(registration: "null")).registrationURL == nil)
+    }
+
+    @Test(arguments: ["/reg/1", "http://example.org/reg/1", "https://user@example.org/reg/1", "https://example.org:9443/reg/1"])
+    func rejectsNonPublicRegistrationLinks(_ registration: String) {
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(TournamentDetail.self, from: detailFixture(registration: "\"\(registration)\""))
+        }
+    }
+
+    private func detailFixture(registration: String) -> Data {
+        Data("""
+        {"event":{\(event(source: "https://shakasports.com/event/2306"))},
+         "facts":[{"label":"Участники","value":"Дети и взрослые"}],"registrationURL":\(registration)}
+        """.utf8)
+    }
+
     private func event(source: String) -> String {
         """
         "id":"one","title":"Турнир","sports":["bjj","grappling"],"startsOn":"2026-12-19",
