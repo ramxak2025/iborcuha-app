@@ -1,22 +1,31 @@
 import BorcuhaCore
 import SwiftUI
 
-private let tournamentBannerRatio: CGFloat = 2.95
-
-/// The ACBJJ World Open artwork is a wide banner. Its space comes from the card width,
-/// so receiving a thumbnail never changes the proposed size of the card or its neighbours.
-private struct TournamentArtworkSlot<Content: View>: View {
-    var ratio: CGFloat = tournamentBannerRatio
-    var maximumHeight: CGFloat = 162
-    @ViewBuilder let content: Content
+/// The ACBJJ World Open card defines the banner size for every event.
+struct TournamentCardBanner<Placeholder: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let image: CGImage?
+    @ViewBuilder let placeholder: Placeholder
 
     var body: some View {
         Color.clear
-            .aspectRatio(ratio, contentMode: .fit)
-            .frame(maxWidth: ratio * maximumHeight)
+            .aspectRatio(2.95, contentMode: .fit)
+            .frame(maxWidth: 2.95 * 162)
             .frame(maxWidth: .infinity)
-            .overlay { content }
+            .background(TrainingStyle.posterSurface)
+            .overlay {
+                if let image {
+                    GeometryReader { area in
+                        Image(decorative: image, scale: 1)
+                            .resizable().interpolation(.high).scaledToFill()
+                            .frame(width: area.size.width, height: area.size.height, alignment: .center)
+                    }
+                    .transition(.opacity)
+                } else { placeholder }
+            }
             .clipped()
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: image != nil)
+            .accessibilityHidden(true)
     }
 }
 
@@ -39,7 +48,7 @@ private struct TournamentTextSlot<Content: View>: View {
 
 struct TournamentEventCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @State private var poster = TournamentPosterPreview()
     let event: TournamentEvent
 
@@ -65,37 +74,31 @@ struct TournamentEventCard: View {
         .background(TrainingStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .task(id: asset) { await poster.load(asset) }
     }
 
     private var banner: some View {
-        let image = poster.image(for: asset)
-        return TournamentArtworkSlot {
-            ZStack {
-                TrainingStyle.posterSurface
-                if let image {
-                    Image(decorative: image, scale: 1)
-                        .resizable().interpolation(.high).scaledToFit()
-                        .transition(.opacity)
-                } else {
-                    HStack(spacing: 12) {
-                        if asset == nil {
-                            Text(verbatim: dateInBanner ? date : event.sourceName)
-                                .font(typeSize.isAccessibilitySize ? .subheadline.weight(.semibold) : TrainingStyle.display(.title2))
-                                .foregroundStyle(TrainingStyle.posterInk).lineLimit(2)
-                        }
-                        Spacer(minLength: 0)
-                        if !typeSize.isAccessibilitySize {
-                            Image("BrandRibbon").resizable().renderingMode(.original).scaledToFit()
-                                .frame(width: 40, height: 22)
-                        }
-                    }
-                    .padding(.horizontal, 14)
+        TournamentCardBanner(image: poster.image(for: asset)) {
+            HStack(spacing: 12) {
+                if asset == nil {
+                    Text(verbatim: dateInBanner ? date : event.sourceName)
+                        .font(typeSize.isAccessibilitySize ? .subheadline.weight(.semibold) : TrainingStyle.display(.title2))
+                        .foregroundStyle(TrainingStyle.posterInk).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                if !typeSize.isAccessibilitySize {
+                    Image("BrandRibbon").resizable().renderingMode(.original).scaledToFit()
+                        .frame(width: 40, height: 22)
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: image != nil)
+            .padding(.horizontal, 14)
         }
-        .accessibilityHidden(true)
+        .background {
+            GeometryReader { area in
+                let pixels = CGSize(width: ceil(area.size.width * displayScale), height: ceil(area.size.height * displayScale))
+                Color.clear.task(id: pixels) { await poster.load(asset, filling: pixels) }
+            }
+            .id(asset)
+        }
     }
 
     @ViewBuilder private var metadata: some View {
@@ -149,21 +152,11 @@ struct TournamentDetailScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var details: TournamentDetail?
-    @State private var poster = TournamentPosterPreview()
     @State private var presentedPoster: TournamentPosterPresentation?
     @State private var status = Status.loading
     @State private var generation = UUID()
     @State private var refreshOnActivation = true
-    @State private var artworkRatio: CGFloat
     let event: TournamentEvent
-
-    init(event: TournamentEvent) {
-        self.event = event
-        let image = TournamentPosterAsset(event)?.cachedThumbnail
-        // A cached poster has a known orientation before the navigation transition starts.
-        // A cold or replaced thumbnail stays inside the viewport chosen on entry.
-        _artworkRatio = State(initialValue: image.map { CGFloat($0.width) / CGFloat($0.height) } ?? tournamentBannerRatio)
-    }
 
     private var current: TournamentEvent { details?.event ?? event }
     private var asset: TournamentPosterAsset? { TournamentPosterAsset(current) }
@@ -180,7 +173,14 @@ struct TournamentDetailScreen: View {
         SportPage {
             if let asset {
                 VStack(alignment: .leading, spacing: 10) {
-                    posterButton(asset)
+                    TournamentDetailPoster(event: current, asset: asset) { document in
+                        var change = Transaction()
+                        change.disablesAnimations = reduceMotion
+                        withTransaction(change) {
+                            presentedPoster = TournamentPosterPresentation(title: current.title, document: document)
+                        }
+                    }
+                    .id(asset)
                     heading
                 }
             } else { heading }
@@ -197,50 +197,9 @@ struct TournamentDetailScreen: View {
             await load()
             if !Task.isCancelled { refreshOnActivation = false }
         }
-        .task(id: asset) { await poster.load(asset) }
         .fullScreenCover(item: $presentedPoster) { TournamentPosterViewer(poster: $0) }
         .refreshable { await load() }
         .onDisappear { generation = UUID() }
-    }
-
-    private func posterButton(_ asset: TournamentPosterAsset) -> some View {
-        let image = poster.image(for: asset)
-        return Button {
-            var change = Transaction()
-            change.disablesAnimations = reduceMotion
-            withTransaction(change) {
-                presentedPoster = TournamentPosterPresentation(eventID: current.id, asset: asset, title: current.title, thumbnail: image)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                TournamentArtworkSlot(ratio: artworkRatio, maximumHeight: 285) {
-                    if let image {
-                        Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFit()
-                    } else {
-                        TrainingStyle.posterSurface
-                            .overlay {
-                                if poster.failed {
-                                    Text("Миниатюра не загрузилась").font(.caption)
-                                        .foregroundStyle(TrainingStyle.secondaryText).padding(8)
-                                }
-                            }
-                    }
-                }
-                .padding(6).accessibilityHidden(true)
-                HStack(spacing: 8) {
-                    Label("Открыть афишу", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(TrainingStyle.action)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12).frame(minHeight: 44)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(TournamentCardButtonStyle())
-        .accessibilityLabel("Открыть афишу турнира \(current.title)")
-        .accessibilityHint("Полноэкранный просмотр с увеличением").accessibilityIdentifier("tournaments.detail.poster")
     }
 
     private var heading: some View {

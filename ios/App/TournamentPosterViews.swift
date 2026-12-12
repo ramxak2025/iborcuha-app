@@ -7,15 +7,17 @@ struct TournamentPosterAsset: Hashable {
     let thumbnailURL: URL
 
     init?(_ event: TournamentEvent) {
-        guard let original = event.posterURL ?? event.posterThumbnailURL else { return nil }
+        guard let original = event.posterURL else { return nil }
         originalURL = original
         thumbnailURL = event.posterThumbnailURL ?? original
     }
 
     var cachedThumbnail: CGImage? {
-        if let image = TournamentPosterLoader.cachedImage(for: thumbnailURL, variant: .thumbnail) { return image }
-        guard originalURL != thumbnailURL else { return nil }
-        return TournamentPosterLoader.cachedImage(for: originalURL, variant: .thumbnail)
+        let preview = TournamentPosterLoader.cachedImage(for: thumbnailURL, variant: .thumbnail)
+        guard originalURL != thumbnailURL,
+              let fromOriginal = TournamentPosterLoader.cachedImage(for: originalURL, variant: .thumbnail) else { return preview }
+        guard let preview else { return fromOriginal }
+        return fromOriginal.width >= preview.width && fromOriginal.height >= preview.height ? fromOriginal : preview
     }
 }
 
@@ -24,56 +26,214 @@ final class TournamentPosterPreview {
     private var asset: TournamentPosterAsset?
     private var image: CGImage?
     private var request = UUID()
-    private(set) var failed = false
+    private var triedOriginal = false
 
     func image(for source: TournamentPosterAsset?) -> CGImage? {
         if source == asset, let image { return image }
         return source?.cachedThumbnail
     }
 
-    private func release() {
-        request = UUID()
-        asset = nil
-        image = nil
-        failed = false
+    static func shouldTryOriginal(for asset: TournamentPosterAsset, thumbnail: CGImage, filling pixels: CGSize) -> Bool {
+        // A 1080px preview already reads well across even the larger iPhone screens.
+        // Fetch the larger source when filling the banner would enlarge the bitmap by over 25%.
+        asset.thumbnailURL != asset.originalURL && thumbnail.posterPixelDensity(filling: pixels) < 0.8
     }
 
-    func load(_ source: TournamentPosterAsset?) async {
+    func load(_ source: TournamentPosterAsset?, filling pixels: CGSize) async {
         guard !Task.isCancelled else { return }
-        if source == asset, image != nil { return }
-        release()
-        guard let source else { return }
-        asset = source
-        if let cached = source.cachedThumbnail {
-            image = cached
-            return
+        let token = UUID()
+        request = token
+        if asset != source {
+            asset = source
+            image = source?.cachedThumbnail
+            triedOriginal = false
         }
-        let token = request
-        do {
-            let result: CGImage
+        guard let source, pixels.width > 0, pixels.height > 0 else { return }
+        if image == nil {
             do {
-                result = try await TournamentPosterLoader.shared.image(for: source.thumbnailURL, variant: .thumbnail)
+                let preview = try await TournamentPosterLoader.shared.image(for: source.thumbnailURL, variant: .thumbnail)
+                guard !Task.isCancelled, request == token else { return }
+                image = preview
             } catch {
-                try Task.checkCancellation()
-                guard request == token, source.thumbnailURL != source.originalURL,
-                      (error as? URLError)?.code != .notConnectedToInternet else { throw error }
-                result = try await TournamentPosterLoader.shared.image(for: source.originalURL, variant: .thumbnail)
+                guard !Task.isCancelled, request == token, source.thumbnailURL != source.originalURL,
+                      (error as? URLError)?.code != .notConnectedToInternet else { return }
             }
-            guard !Task.isCancelled, request == token else { return }
-            image = result
-        } catch {
-            guard !Task.isCancelled, request == token else { return }
-            failed = true
+        }
+        guard !triedOriginal else { return }
+        if let image, !Self.shouldTryOriginal(for: source, thumbnail: image, filling: pixels) { return }
+        let candidate = try? await TournamentPosterLoader.shared.image(for: source.originalURL, variant: .thumbnail)
+        guard !Task.isCancelled, request == token else { return }
+        triedOriginal = true
+        guard let candidate else { return }
+        if candidate.posterPixelDensity(filling: pixels) > (image?.posterPixelDensity(filling: pixels) ?? 0) {
+            image = candidate
         }
     }
 }
 
-struct TournamentPosterPresentation: Identifiable {
-    let eventID: String
+private extension CGImage {
+    var posterAspectRatio: CGFloat { CGFloat(width) / CGFloat(height) }
+    func posterPixelDensity(filling pixels: CGSize) -> CGFloat {
+        guard pixels.width > 0, pixels.height > 0 else { return 1 }
+        return min(CGFloat(width) / pixels.width, CGFloat(height) / pixels.height)
+    }
+}
+
+/// The detail screen and its full-screen cover share the same decoded original and request.
+@MainActor @Observable
+final class TournamentPosterDocument {
     let asset: TournamentPosterAsset
+    let eventID: String
+    private(set) var original: CGImage?
+    private(set) var thumbnail: CGImage?
+    private(set) var aspectRatio: CGFloat?
+    private(set) var failed = false
+    @ObservationIgnored private var request: Task<Void, Never>?
+
+    init(asset: TournamentPosterAsset, eventID: String) {
+        self.asset = asset
+        self.eventID = eventID
+        let full = TournamentPosterLoader.cachedImage(for: asset.originalURL, variant: .fullSize)
+        let preview = full == nil ? asset.cachedThumbnail : nil
+        original = full
+        thumbnail = preview
+        aspectRatio = (full ?? preview)?.posterAspectRatio
+    }
+
+    deinit { request?.cancel() }
+
+    var displayed: CGImage? { original ?? thumbnail }
+    var failureMessage: String {
+        thumbnail == nil ? "Не удалось загрузить афишу." : "Показана миниатюра. Полная афиша не загрузилась."
+    }
+
+    func load(refreshingWith model: AppModel? = nil) {
+        guard original == nil, request == nil, !failed || model != nil else { return }
+        failed = false
+        request = Task(priority: .userInitiated) { [weak self, asset, eventID] in
+            defer { self?.request = nil }
+            do {
+                var url = asset.originalURL
+                if let model, let owner = model.account?.id {
+                    let role = model.role
+                    let detail = try? await model.requireClient().tournamentDetail(id: eventID)
+                    guard model.account?.id == owner, model.role == role else { throw CancellationError() }
+                    if let event = detail?.event, event.id == eventID, let refreshed = TournamentPosterAsset(event) {
+                        url = refreshed.originalURL
+                    }
+                }
+                try Task.checkCancellation()
+                let result = try await TournamentPosterLoader.shared.image(for: url, variant: .fullSize)
+                try Task.checkCancellation()
+                self?.receiveOriginal(result)
+            } catch {
+                if !Task.isCancelled { self?.failed = true }
+            }
+        }
+    }
+
+    func loadThumbnailIfNeeded() async {
+        guard displayed == nil, asset.originalURL != asset.thumbnailURL,
+              let image = try? await TournamentPosterLoader.shared.image(for: asset.thumbnailURL, variant: .thumbnail),
+              !Task.isCancelled, displayed == nil else { return }
+        thumbnail = image
+        aspectRatio = image.posterAspectRatio
+    }
+
+    private func receiveOriginal(_ image: CGImage) {
+        let ratio = image.posterAspectRatio
+        // A rounded thumbnail edge can differ by one source pixel. Keep its reserved space.
+        let sameFormat = thumbnail.map { abs(CGFloat($0.width) - CGFloat($0.height) * ratio) <= max(1, ratio) } ?? false
+        if !sameFormat { aspectRatio = ratio }
+        original = image
+        thumbnail = nil
+    }
+}
+
+struct TournamentDetailArtwork: View {
+    let image: CGImage?
+    let aspectRatio: CGFloat?
+    let failed: Bool
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(max(1.0 / 3, aspectRatio ?? 1), contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFit()
+                } else {
+                    TrainingStyle.posterSurface.overlay {
+                        if failed { Image(systemName: "photo").foregroundStyle(TrainingStyle.secondaryText) }
+                        else { ProgressView() }
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct TournamentDetailPoster: View {
+    @Environment(AppModel.self) private var model
+    @State private var document: TournamentPosterDocument
     let title: String
-    let thumbnail: CGImage?
-    var id: URL { asset.originalURL }
+    let open: (TournamentPosterDocument) -> Void
+
+    init(event: TournamentEvent, asset: TournamentPosterAsset, open: @escaping (TournamentPosterDocument) -> Void) {
+        _document = State(initialValue: TournamentPosterDocument(asset: asset, eventID: event.id))
+        title = event.title
+        self.open = open
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { open(document) } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    TournamentDetailArtwork(image: document.displayed, aspectRatio: document.aspectRatio, failed: document.failed)
+                        .padding(6)
+                    HStack(spacing: 8) {
+                        Label("Открыть афишу", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 0)
+                        if document.thumbnail != nil, !document.failed { ProgressView() }
+                    }
+                    .foregroundStyle(TrainingStyle.action).padding(.horizontal, 12).frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(TournamentCardButtonStyle())
+            .accessibilityLabel("Открыть афишу турнира \(title)")
+            .accessibilityValue(document.original == nil && !document.failed ? "Загрузка полной афиши" : "")
+            .accessibilityHint("Полноэкранный просмотр").accessibilityIdentifier("tournaments.detail.poster")
+            if document.failed {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(document.failureMessage).font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    PosterRetryButton(identifier: "tournaments.detail.posterRetry") { document.load(refreshingWith: model) }
+                }
+                .padding(.horizontal, 12)
+            }
+        }
+        .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onAppear { document.load() }
+        .task(priority: .utility) { await document.loadThumbnailIfNeeded() }
+    }
+}
+
+private struct PosterRetryButton: View {
+    let identifier: String
+    let retry: () -> Void
+
+    var body: some View {
+        Button(action: retry) { Text("Повторить").frame(minWidth: 44, minHeight: 44) }
+            .accessibilityLabel("Повторить загрузку полной афиши").accessibilityIdentifier(identifier)
+    }
+}
+
+struct TournamentPosterPresentation: Identifiable {
+    let title: String
+    let document: TournamentPosterDocument
+    var id: ObjectIdentifier { ObjectIdentifier(document) }
 }
 
 struct TournamentPosterViewer: View {
@@ -81,29 +241,23 @@ struct TournamentPosterViewer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var original: CGImage?
-    @State private var failed = false
-    @State private var attempt = 0
+    @Environment(\.displayScale) private var displayScale
     @State private var zoom = PosterZoomControls()
     let poster: TournamentPosterPresentation
-    private var displayed: CGImage? { original ?? poster.thumbnail }
-
-    init(poster: TournamentPosterPresentation) {
-        self.poster = poster
-        _original = State(initialValue: TournamentPosterLoader.cachedImage(for: poster.asset.originalURL, variant: .fullSize))
-    }
+    private var document: TournamentPosterDocument { poster.document }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let displayed {
-                    PosterZoomSurface(image: displayed, title: poster.title, reduceMotion: reduceMotion, controls: zoom)
+                if let displayed = document.displayed {
+                    PosterZoomSurface(image: displayed, title: poster.title, preview: document.original == nil,
+                                      displayScale: displayScale, reduceMotion: reduceMotion, controls: zoom)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityIdentifier("tournaments.poster.image")
                         .overlay(alignment: .bottom) {
-                            if original == nil {
+                            if document.original == nil {
                                 Group {
-                                    if failed {
+                                    if document.failed {
                                         ViewThatFits(in: .horizontal) {
                                             HStack(spacing: 8) { previewNotice; retryButton }
                                             VStack(alignment: .leading, spacing: 0) { previewNotice; retryButton }
@@ -117,7 +271,7 @@ struct TournamentPosterViewer: View {
                             }
                         }
                     controls
-                } else if failed {
+                } else if document.failed {
                     ContentUnavailableView {
                         Label("Не удалось загрузить афишу", systemImage: "photo")
                     } description: { Text("Проверьте соединение и повторите загрузку.") } actions: { retryButton }
@@ -139,24 +293,8 @@ struct TournamentPosterViewer: View {
         }
         .preferredColorScheme(.dark)
         .tint(TrainingStyle.lightViolet)
-        .task(id: attempt) {
-            if attempt == 0, original != nil { return }
-            failed = false
-            do {
-                var url = poster.asset.originalURL
-                if attempt > 0, let current = try? await model.requireClient().tournamentDetail(id: poster.eventID),
-                   current.event.id == poster.eventID, let source = TournamentPosterAsset(current.event) {
-                    url = source.originalURL
-                }
-                try Task.checkCancellation()
-                let result = try await TournamentPosterLoader.shared.image(for: url, variant: .fullSize)
-                guard !Task.isCancelled else { return }
-                original = result
-            } catch {
-                guard !Task.isCancelled else { return }
-                failed = true
-            }
-        }
+        .onAppear { document.load() }
+        .task(priority: .utility) { await document.loadThumbnailIfNeeded() }
     }
 
     private func close() {
@@ -166,12 +304,11 @@ struct TournamentPosterViewer: View {
     }
 
     private var previewNotice: some View {
-        Text("Полная афиша не загрузилась.").font(.subheadline).foregroundStyle(.secondary)
+        Text(document.failureMessage).font(.subheadline).foregroundStyle(.secondary)
     }
 
     private var retryButton: some View {
-        Button("Повторить") { attempt += 1 }
-            .frame(minHeight: 44).accessibilityIdentifier("tournaments.poster.retry")
+        PosterRetryButton(identifier: "tournaments.poster.retry") { document.load(refreshingWith: model) }
     }
 
     private var controls: some View {
@@ -214,6 +351,8 @@ private final class PosterZoomControls {
 private struct PosterZoomSurface: UIViewRepresentable {
     let image: CGImage
     let title: String
+    let preview: Bool
+    let displayScale: CGFloat
     let reduceMotion: Bool
     let controls: PosterZoomControls
 
@@ -225,19 +364,20 @@ private struct PosterZoomSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PosterScrollView, context: Context) {
-        uiView.configure(image: image, title: title, reduceMotion: reduceMotion)
+        uiView.configure(image: image, title: title, preview: preview, displayScale: displayScale, reduceMotion: reduceMotion)
     }
 }
 
 @MainActor
-private final class PosterScrollView: UIScrollView, UIScrollViewDelegate {
-    weak var controls: PosterZoomControls?
+final class PosterScrollView: UIScrollView, UIScrollViewDelegate {
+    fileprivate weak var controls: PosterZoomControls?
     private let artwork = UIImageView()
     private var pixels: CGImage?
     private var previousSize = CGSize.zero
     private var needsFit = false
     private var fitting = false
     private var reduceMotion = false
+    private var displayScale: CGFloat = 1
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -255,7 +395,7 @@ private final class PosterScrollView: UIScrollView, UIScrollViewDelegate {
         contentInsetAdjustmentBehavior = .never
         showsHorizontalScrollIndicator = false
         showsVerticalScrollIndicator = false
-        bouncesZoom = true
+        bouncesZoom = false
         artwork.contentMode = .scaleAspectFit
         artwork.isAccessibilityElement = true
         artwork.accessibilityTraits = [.image]
@@ -266,11 +406,13 @@ private final class PosterScrollView: UIScrollView, UIScrollViewDelegate {
         addGestureRecognizer(doubleTap)
     }
 
-    func configure(image: CGImage, title: String, reduceMotion: Bool) {
+    func configure(image: CGImage, title: String, preview: Bool, displayScale: CGFloat, reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
-        bouncesZoom = !reduceMotion
-        artwork.accessibilityLabel = "Официальная афиша турнира \(title)"
-        guard pixels !== image else { return }
+        artwork.accessibilityLabel = preview ? "Миниатюра афиши турнира \(title)" : "Официальная афиша турнира \(title)"
+        artwork.accessibilityValue = "\(image.width) на \(image.height) пикселей"
+        let screenScale = max(1, displayScale)
+        guard pixels !== image || self.displayScale != screenScale else { return }
+        self.displayScale = screenScale
         pixels = image
         artwork.image = UIImage(cgImage: image)
         needsFit = true
@@ -297,7 +439,8 @@ private final class PosterScrollView: UIScrollView, UIScrollViewDelegate {
         artwork.frame = CGRect(origin: .zero, size: fitted)
         contentSize = fitted
         minimumZoomScale = 1
-        maximumZoomScale = min(8, max(3, 1 / fit))
+        // Keep fit available and stop further magnification at one display pixel per source pixel.
+        maximumZoomScale = max(1, 1 / (fit * displayScale))
         setZoomScale(min(oldZoom, maximumZoomScale), animated: false)
         centerImage()
         let left = anchor.x * artwork.frame.width - bounds.width / 2

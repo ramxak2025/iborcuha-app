@@ -4,13 +4,6 @@ import os
 
 enum TournamentPosterVariant: String, Sendable {
     case thumbnail, fullSize
-
-    fileprivate var maxPixelSize: Int {
-        switch self {
-        case .thumbnail: 720
-        case .fullSize: 2400
-        }
-    }
 }
 
 actor TournamentPosterLoader {
@@ -21,10 +14,12 @@ actor TournamentPosterLoader {
     private static let supportedImageTypes: Set<String> = ["public.jpeg", "public.png", "org.webmproject.webp"]
 
     private let session: URLSession
+    private let recentDownloads = NSCache<NSURL, DownloadedPoster>()
+    private var downloads: [URL: Download] = [:]
     private static let decoded = {
         let cache = NSCache<NSString, CachedPoster>()
         cache.countLimit = 48
-        cache.totalCostLimit = 32 * 1024 * 1024
+        cache.totalCostLimit = 64 * 1024 * 1024
         return OSAllocatedUnfairLock(uncheckedState: cache)
     }()
 
@@ -41,6 +36,8 @@ actor TournamentPosterLoader {
         configuration.urlCache = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 24 * 1024 * 1024,
                                           directory: cacheDirectory)
         session = URLSession(configuration: configuration)
+        recentDownloads.totalCostLimit = 12 * 1024 * 1024
+        recentDownloads.countLimit = 16
     }
 
     static func cachedImage(for url: URL, variant: TournamentPosterVariant) -> CGImage? {
@@ -56,15 +53,43 @@ actor TournamentPosterLoader {
         try Task.checkCancellation()
         if let cached = Self.cachedImage(for: url, variant: variant) { return cached }
 
-        let data = try await Self.fetch(url, asset: asset, session: session)
+        let data = try await download(for: url, asset: asset)
         try Task.checkCancellation()
-        let image = try Self.downsample(data, maxPixelSize: variant.maxPixelSize)
+        if let cached = Self.cachedImage(for: url, variant: variant) { return cached }
+        let image = try Self.decode(data, variant: variant)
+        recentDownloads.setObject(DownloadedPoster(data: data), forKey: url as NSURL, cost: data.count)
         try Task.checkCancellation()
         Self.decoded.withLock { cache in
             let key = "\(variant.rawValue):\(url.absoluteString)" as NSString
             cache.setObject(CachedPoster(image: image), forKey: key, cost: image.bytesPerRow * image.height)
         }
         return image
+    }
+
+    private func download(for url: URL, asset: Asset) async throws -> Data {
+        if let recent = recentDownloads.object(forKey: url as NSURL), recent.expiresAt > .now { return recent.data }
+
+        let waiter = UUID()
+        let task: Task<Data, Error>
+        if let download = downloads[url] {
+            task = download.task
+            downloads[url]?.waiters.insert(waiter)
+        } else {
+            task = Task { [session] in try await Self.fetch(url, asset: asset, session: session) }
+            downloads[url] = Download(task: task, waiters: [waiter])
+        }
+        defer { removeWaiter(waiter, for: url) }
+
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            Task { await self.removeWaiter(waiter, for: url) }
+        }
+    }
+
+    private func removeWaiter(_ waiter: UUID, for url: URL) {
+        guard downloads[url]?.waiters.remove(waiter) != nil, downloads[url]?.waiters.isEmpty == true else { return }
+        downloads.removeValue(forKey: url)?.task.cancel()
     }
 
     private static func fetch(_ url: URL, asset: Asset, session: URLSession) async throws -> Data {
@@ -98,7 +123,7 @@ actor TournamentPosterLoader {
         return request
     }
 
-    private static func downsample(_ data: Data, maxPixelSize: Int) throws -> CGImage {
+    private static func decode(_ data: Data, variant: TournamentPosterVariant) throws -> CGImage {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
               let type = CGImageSourceGetType(source), supportedImageTypes.contains(type as String),
@@ -108,6 +133,24 @@ actor TournamentPosterLoader {
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
               (1...10_000).contains(width), (1...10_000).contains(height), width * height <= 24_000_000 else {
             throw PosterError.invalidImage
+        }
+        let longestEdge = max(width, height)
+        let maxPixelSize: Int
+        switch variant {
+        case .thumbnail:
+            // Keep enough pixels to fill the widest phone banner at 3×, including rotated portraits.
+            let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+            let rotated = (5...8).contains(orientation)
+            let displayedWidth = Double(rotated ? height : width)
+            let displayedHeight = Double(rotated ? width : height)
+            let outputScale = max(1_208 / displayedWidth, 490 / displayedHeight)
+            let pixelLimit = sqrt(3_000_000.0 / Double(width * height))
+            let scale = min(1, outputScale, pixelLimit)
+            maxPixelSize = min(2_400, Int((Double(longestEdge) * scale).rounded()))
+        case .fullSize:
+            // Keep the published dimensions whenever the decoded bitmap fits the pixel budget.
+            let scale = min(1, sqrt(10_000_000.0 / Double(width * height)))
+            maxPixelSize = Int((Double(longestEdge) * scale).rounded(.down))
         }
         let options: CFDictionary = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -174,6 +217,18 @@ actor TournamentPosterLoader {
             }
             completionHandler(withinLimit ? TournamentPosterLoader.request(url) : nil)
         }
+    }
+
+    private struct Download {
+        let task: Task<Data, Error>
+        var waiters: Set<UUID>
+    }
+
+    private final class DownloadedPoster {
+        let data: Data
+        let expiresAt = Date.now.addingTimeInterval(60)
+
+        init(data: Data) { self.data = data }
     }
 
     private final class CachedPoster {
