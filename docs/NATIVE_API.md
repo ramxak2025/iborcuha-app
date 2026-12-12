@@ -54,6 +54,7 @@ deleteMaterialCategory(id: String)
 practice(role: Role, date: String? = nil, groupId: String? = nil) -> [GroupPractice]
 setPractice(groupId: String, date: String, materialIds: [String]) -> GroupPractice
 tournaments() -> TournamentCalendar
+tournamentDetail(id: String) -> TournamentDetail
 createMaterial(_ input: MaterialCreate) -> TrainingMaterial
 updateMaterial(id: String, _ input: MaterialUpdate) -> TrainingMaterial
 deleteMaterial(id: String)

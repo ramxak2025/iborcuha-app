@@ -40,12 +40,16 @@ async function boundedResponseText(response: Response, maxBytes: number) {
   }
 }
 
-export function createTournamentPageReader(entryURL: string, signal: AbortSignal, request: typeof fetch = fetch) {
+export function createTournamentPageReader(entryURL: string, signal: AbortSignal, request: typeof fetch = fetch, options: {
+  minimumDelay?: number;
+  budget?: number;
+  beforeRequest?: (delay: number, signal: AbortSignal) => Promise<void>;
+} = {}) {
   const origin = new URL(entryURL).origin;
   const robotsURL = new URL("/robots.txt", origin).href;
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(150_000)]);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(options.budget ?? 150_000)]);
   let lastRequestAt = 0;
-  let crawlDelay = 300;
+  let crawlDelay = options.minimumDelay ?? 300;
   let pages = 0;
 
   function allowedURL(raw: string, base: string) {
@@ -63,6 +67,7 @@ export function createTournamentPageReader(entryURL: string, signal: AbortSignal
       if (robots && robots.isAllowed(url, agent) !== true) throw new TournamentFetchError("Source blocks this calendar path");
       const delay = crawlDelay - (Date.now() - lastRequestAt);
       if (delay > 0) await pause(delay, undefined, { signal: deadline });
+      await options.beforeRequest?.(crawlDelay, deadline);
       lastRequestAt = Date.now();
       const requestSignal = AbortSignal.any([deadline, AbortSignal.timeout(requestTimeout)]);
       let response: Response;

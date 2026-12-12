@@ -16,15 +16,18 @@ const judoCalendar = (body: string) => `<div id="calendar-fdr" class="jpnz-fdr-c
 const judoCard = (href: string, type = "Соревнования") => `<article class="jpnz-fdr-event">
   <div class="jpnz-fdr-event__date"><time datetime="2027-01-31">31 января &mdash; 1 февраля 2027</time><span>ФДР</span></div>
   <div class="jpnz-fdr-event__body"><span class="jpnz-fdr-event__type">${type}</span>
-    <h3>Открытый кубок</h3><p><strong>Место:</strong> Россия, Казань</p></div>
+    <h3>Открытый кубок</h3><p><strong>Место:</strong> Россия, Казань</p><p><strong>Категория:</strong> девушки до 18 лет</p></div>
   <a class="jpnz-round-link" href="${href}">Открыть</a></article>`;
 
 test("sambo reads a cross-year range, normalizes text, and keeps the published event URL", () => {
   const html = `<html><head><link rel="next" href="/events/page/2/?event-season=2026&#038;event-month=december"></head>
-    <body>${samboCalendar(`<ul>${samboCard("Кубок&nbsp;&laquo;Самбо&raquo;")}${samboCard("Учебно-тренировочное мероприятие")}</ul>`, 2)}</body></html>`;
+    <body>${samboCalendar(`<ul>${samboCard("Кубок&nbsp;&laquo;Самбо&raquo;").replace("</li>", `<div class="sm-discipline">
+      <p class="sm-discipline__title">Спортивное самбо</p><ul class="sm-discipline__ages"><li>Юноши 12–14 лет</li></ul></div></li>`)}
+      ${samboCard("Учебно-тренировочное мероприятие")}</ul>`, 2)}</body></html>`;
   assert.deepEqual(parseSamboPage(html), [{
     sourceKey: "/events/kubok", title: "Кубок «Самбо»", sports: ["sambo"], startsOn: "2026-12-29",
     endsOn: "2027-01-03", location: "Казань, Россия", sourceURL: "https://sambo.ru/events/kubok/", organizer: null,
+    facts: [{ label: "Спортивное самбо", value: "Юноши 12–14 лет" }],
   }]);
   assert.equal(nextSamboPage(html), "https://sambo.ru/events/page/2/?event-season=2026&event-month=december");
 });
@@ -44,6 +47,7 @@ test("judo uses the national event permalink from the regional calendar and omit
   assert.deepEqual(parseJudoPage(html), [{
     sourceKey: "/events/123", title: "Открытый кубок", sports: ["judo"], startsOn: "2027-01-31",
     endsOn: "2027-02-01", location: "Россия, Казань", sourceURL: "https://judo.ru/events/123", organizer: null,
+    facts: [{ label: "Категория", value: "девушки до 18 лет" }],
   }]);
 });
 

@@ -1,6 +1,6 @@
 import { load } from "cheerio/slim";
 import { date } from "./http.js";
-import { type SportID, type TournamentCandidate, type TournamentPage } from "./tournament-types.js";
+import { tournamentFact, type SportID, type TournamentCandidate, type TournamentDetails, type TournamentPage } from "./tournament-types.js";
 
 const englishMonths = "january february march april may june july august september october november december".split(" ");
 const russianMonths = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split(" ");
@@ -18,6 +18,24 @@ function isoDay(year: number, month: number, day: number) {
 
 function monthNumber(label: string) {
   return Math.max(englishMonths.indexOf(label), russianMonths.indexOf(label)) + 1;
+}
+
+function displayDay(day: string, withYear = false) {
+  const [year, month, number] = day.split("-").map(Number);
+  return `${number} ${russianMonths[month! - 1]}${withYear ? ` ${year}` : ""}`;
+}
+
+function giFormat(text: string) {
+  const noGi = /\bno[\s‑–-]*gi\b|(?:^|[^а-яё])но[\s-]*ги(?:[^а-яё]|$)/iu.test(text);
+  const gi = /\bgi\b|(?:^|[^а-яё])ги(?:[^а-яё]|$)/iu.test(text.replace(/\bno[\s‑–-]*gi\b|но[\s-]*ги/giu, ""));
+  return [gi ? "Gi" : "", noGi ? "No-Gi" : ""].filter(Boolean).join(" · ");
+}
+
+function publishedAgeGroups(text: string) {
+  const both = /дет(?:и|ей|ский|ских)\s+и\s+взросл[а-яё]+|\bkids\b.*\badults\b|\badults\b.*\bkids\b/iu.test(text);
+  if (both) return "Дети и взрослые";
+  const age = /(?:дет[а-яё]*|юнош[а-яё]*|девуш[а-яё]*|юниор[а-яё]*|спортсмен[а-яё]*)\s+(?:до|от)\s+\d{1,2}\s+(?:лет|года)/iu.exec(text)?.[0];
+  return age ?? (/(?:детский турнир|детский день борьбы)/iu.test(text) ? "Дети" : undefined);
 }
 
 function dateSpan(value: string): Pick<TournamentCandidate, "startsOn" | "endsOn"> | undefined {
@@ -98,11 +116,73 @@ export function parseShakaPage(html: string): TournamentPage {
       continue;
     }
     const location = clean(card.find(".card-adress").text());
+    const early = /ранняя регистрация|early registration/iu.test(clean(card.find(".badge-action-3").text()));
+    const cutoff = early ? /^(20\d\d-\d\d-\d\d) (\d\d:\d\d):\d\d[+-]\d\d:\d\d$/.exec(card.find(".countdown").attr("data-end") ?? "") : null;
+    const rules = /\b(?:ADCC|AJP|JJIF|IBJJF|UWW)\b/i.exec(title)?.[0].toUpperCase();
+    const facts = [...tournamentFact("Формат", giFormat(title)), ...tournamentFact("Участники", publishedAgeGroups(title)),
+      ...tournamentFact("Правила", rules),
+      ...tournamentFact("Ранняя регистрация до", cutoff && date.safeParse(cutoff[1]).success ? `${displayDay(cutoff[1]!, true)}, ${cutoff[2]}` : undefined)];
     if (!items.has(id)) items.set(id, { sourceKey: id, title, sports, ...dates, location: location || null,
-      sourceURL: `https://shakasports.com/event/${id}`, organizer: null });
+      sourceURL: `https://shakasports.com/event/${id}`, organizer: null, ...(facts.length ? { facts } : {}) });
   }
   if (undated * 2 > classified) throw new Error("Dates missing from Shaka event listing");
   return { items: [...items.values()].filter(item => !cancelled.has(item.sourceKey)), cancelledKeys: [...cancelled] };
+}
+
+export function parseShakaDetail(html: string, event: Pick<TournamentCandidate, "sourceKey" | "title" | "startsOn">): TournamentDetails {
+  const $ = load(html);
+  const widget = $(".single .widget.info").first();
+  const info = $(".single .section-body").first();
+  const title = clean($("main .section-title").first().text());
+  if (title.toLowerCase() !== event.title.toLowerCase() || !widget.length || !info.length ||
+      !$("a[href]").toArray().some(link => shakaEventId($(link).attr("href")) === event.sourceKey)) {
+    throw new Error("Unrecognized Shaka event detail");
+  }
+  const publishedDate = dateSpan(clean(widget.find("svg.s-calendar").closest("li").text()));
+  if (publishedDate && publishedDate.startsOn !== event.startsOn) throw new Error("Shaka event date has changed");
+  info.find("br").replaceWith("\n");
+  const lines = info.text().split("\n").map(clean);
+  const category = clean(widget.find("svg.s-user").closest("li").text());
+  const rules = (/^(?:правила|rules)\s+(ADCC|AJP|JJIF|IBJJF|UWW)$/iu.exec(category)?.[1] ??
+    lines.map(line => /^турнир будет проходить по правилам (?:лиги\s+)?(ADCC|AJP|JJIF|IBJJF|UWW)(?:[.!]|$)/iu.exec(line)).find(Boolean)?.[1])?.toUpperCase();
+  const cutoffText = lines.find(line => /^регистрация\s+(?:заканчивается|завершается|до\s|завершится)/iu.test(line)) ??
+    lines.find(line => /^поздняя регистрация до\s+/iu.test(line));
+  const cutoff = cutoffText ? dateSpan(cutoffText) : undefined;
+  const cutoffClock = cutoffText?.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  const namedDay = cutoffText && new RegExp(`(?:^|\\s)(\\d{1,2})\\s+(${monthPattern})(?![\\p{L}\\d])`, "iu").exec(cutoffText);
+  const cutoffWithoutYear = namedDay && monthNumber(namedDay[2]!.toLowerCase()) === Number(event.startsOn.slice(5, 7))
+    ? `${event.startsOn.slice(0, 8)}${namedDay[1]!.padStart(2, "0")}` : undefined;
+  const cutoffDay = cutoff?.startsOn ?? (cutoffWithoutYear && cutoffWithoutYear <= event.startsOn && date.safeParse(cutoffWithoutYear).success
+    ? cutoffWithoutYear : undefined);
+  const cutoffLabel = cutoff?.startsOn ? displayDay(cutoff.startsOn, true) : namedDay ? `${namedDay[1]} ${namedDay[2]!.toLowerCase()}` : undefined;
+  const deadlineLabel = cutoffLabel ? `${cutoffLabel}${cutoffClock ? `, ${cutoffClock[1]!.padStart(2, "0")}:${cutoffClock[2]}` : ""}` : undefined;
+  const start = lines.map(line => /^начало\s+(?:соревнований|турнира)\s*[:–-]?\s*(?:в\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)\b/iu.exec(line) ??
+    /^([01]?\d|2[0-3])[:.]([0-5]\d)\s*[-–—]\s*начало\s+(?:соревнований|турнира)/iu.exec(line)).find(Boolean);
+  const weighIn = lines.map(line => /^взвешивание(?:\s|:).*?(?:\sс\s+|:\s*)([01]?\d|2[0-3])[:.]([0-5]\d)\s*(?:до|[-–—])\s*([01]?\d|2[0-3])[:.]([0-5]\d)\b/iu.exec(line)).find(Boolean);
+  const ageGroups = publishedAgeGroups(category) ?? (lines.some(line => /^дети:/iu.test(line)) && lines.some(line => /^взрослые:/iu.test(line))
+    ? "Дети и взрослые" : undefined);
+  const facts = [
+    ...tournamentFact("Формат", giFormat(category)),
+    ...tournamentFact("Правила", rules),
+    ...tournamentFact("Участники", ageGroups),
+    ...tournamentFact("Регистрация до", deadlineLabel),
+    ...tournamentFact("Начало соревнований", start ? `${start[1]!.padStart(2, "0")}:${start[2]}` : undefined),
+    ...tournamentFact("Взвешивание", weighIn ? `${weighIn[1]!.padStart(2, "0")}:${weighIn[2]}–${weighIn[3]!.padStart(2, "0")}:${weighIn[4]}` : undefined),
+  ];
+  const explicitlyClosed = lines.some(line => /^(?:регистрация\s+(?:закрыта|завершена|окончена)|registration\s+(?:is\s+)?closed)(?:[.!]|$)/iu.test(line));
+  const registrationURL = explicitlyClosed ? null : shakaRegistrationLink(widget.find("a:has(.register_btn)[href]").toArray().map(link => ({
+    href: $(link).attr("href")!, text: clean($(link).text()),
+  })), event.sourceKey);
+  return { facts, registrationURL, registrationEndsOn: cutoffDay ?? null };
+}
+
+function shakaRegistrationLink(links: { href: string; text: string }[], sourceKey: string) {
+  for (const { href, text } of links) {
+    if (!/^(?:регистрация на турнир|зарегистрироваться на турнир|tournament registration)(?:\s|[.!]|$)/iu.test(text)) continue;
+    const url = URL.parse(href, "https://shakasports.com/");
+    if (url?.origin === "https://shakasports.com" && !url.username && !url.password && url.pathname === `/reg/${sourceKey}`) return url.href;
+  }
+  return null;
 }
 
 export function parseACBJJPage(html: string): TournamentPage {
@@ -128,9 +208,39 @@ export function parseACBJJPage(html: string): TournamentPage {
     const guide = URL.parse(card.find(".schedule-guide-link").attr("href") ?? "", "https://acbjj.com/");
     const guideURL = guide?.origin === "https://acbjj.com" && guide.pathname === "/athletes/" && guide.searchParams.has("event");
     const publishedVenue = venue && card.find("img[alt]").first().attr("alt")?.includes(venue) ? venue : "";
+    const normalizedFormat = [giFormat(formats), /\bBATTLE\b/i.test(formats) ? "Battle" : ""].filter(Boolean).join(" · ");
+    const days = card.find(".schedule-day").toArray().map(day => ({
+      date: $(day).find("time[datetime]").attr("datetime")!,
+      text: clean($(day).find("dd").contents().toArray().map(node => $(node).text()).join(" ")),
+    }));
+    const age = publishedAgeGroups(days.map(day => day.text).join(" "));
+    const startTimes = [...new Set(days.map(day => /\b(\d{2}:\d{2})\s+Dubai time\b/i.exec(day.text)?.[1]).filter(Boolean))];
+    const program = days.map(day => {
+      if (!date.safeParse(day.date).success) return "";
+      let stage = "";
+      if (/^finals and third-place bouts/i.test(day.text)) stage = "финалы и схватки за бронзу";
+      else if (/\bBattle\b/i.test(day.text)) {
+        const formats = giFormat(day.text);
+        if (formats) stage = `${formats} и Battle`;
+      } else {
+        const group = /\bAdults\b/i.test(day.text) ? "взрослые" : /\bKids\b/i.test(day.text) ? "дети" : "";
+        const format = giFormat(day.text);
+        if (format && group) stage = `${format}, ${group}`;
+      }
+      return stage ? `${displayDay(day.date)} — ${stage}` : "";
+    });
+    const facts = [
+      ...tournamentFact("Формат", normalizedFormat), ...tournamentFact("Участники", age),
+      ...tournamentFact("Расписание", program.length && program.every(Boolean) ? program.join("\n") : undefined),
+      ...tournamentFact("Начало", startTimes.length === 1 && days.every(day => day.text.includes(startTimes[0]!)) ? `${startTimes[0]} по времени Дубая` : undefined),
+    ];
+    const cta = clean(card.find(".evt-cta").text());
+    const registrationURL = /^(?:register|registration|регистрация)$/iu.test(cta) &&
+      new RegExp(`^/[a-z]{2}/event/${sourceKey}(?:/registration)?/?$`).test(link.pathname) &&
+      !link.username && !link.password ? link.href : null;
     return { sourceKey, title: /^acbjj\b/i.test(title) ? title : `ACBJJ ${title}`, sports: ["bjj" as const], ...dates,
       location: [city, publishedVenue].filter(Boolean).join(", ") || null,
-      sourceURL: guideURL ? guide.href : `https://acbjj.smoothcomp.com/en/event/${sourceKey}`, organizer: "ACBJJ" };
+      sourceURL: guideURL ? guide.href : `https://acbjj.smoothcomp.com/en/event/${sourceKey}`, organizer: "ACBJJ", facts, registrationURL };
   });
   return { items };
 }

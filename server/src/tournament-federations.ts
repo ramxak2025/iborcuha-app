@@ -1,5 +1,5 @@
 import { load } from "cheerio/slim";
-import type { TournamentCandidate } from "./tournament-types.js";
+import { tournamentFact, type TournamentCandidate } from "./tournament-types.js";
 
 const samboCalendar = "https://sambo.ru/events/";
 const samboHosts = ["sambo.ru", "www.sambo.ru"];
@@ -74,8 +74,15 @@ export function parseSamboPage(html: string): TournamentCandidate[] {
       normalizedText(time.find(".sm-evdate__month").text()));
     const place = row.find(".sm-evplace__lines > span").map((_, field) => normalizedText($(field).text())).get()
       .filter(Boolean).join(", ");
+    const facts = row.find(".sm-discipline").toArray().flatMap(field => {
+      const discipline = $(field);
+      const name = normalizedText(discipline.find(".sm-discipline__title").text());
+      const groups = discipline.find(".sm-discipline__ages > li").map((_, age) => normalizedText($(age).text())).get();
+      const ages = [...new Set(groups)].filter(Boolean).join(" · ");
+      return name && name.length <= 60 ? tournamentFact(ages ? name : "Дисциплина", ages || name) : [];
+    }).slice(0, 4);
     items.push({ sourceKey: url.pathname.replace(/\/$/, ""), title, sports: ["sambo"], ...dates,
-      location: place || null, sourceURL: url.href, organizer: null });
+      location: place || null, sourceURL: url.href, organizer: null, ...(facts.length ? { facts } : {}) });
   }
   return items;
 }
@@ -139,8 +146,9 @@ export function parseJudoPage(html: string): TournamentCandidate[] {
     const facts = body.children("p").map((_, field) => normalizedText($(field).text())).get();
     const location = facts.find(fact => fact.startsWith("Место:"))?.slice("Место:".length).trim() || null;
     const organizer = facts.find(fact => fact.startsWith("Организатор:"))?.slice("Организатор:".length).trim() || null;
+    const eventFacts = tournamentFact("Категория", facts.find(fact => fact.startsWith("Категория:"))?.slice("Категория:".length));
     items.push({ sourceKey: url.pathname.replace(/\/$/, ""), title, sports: ["judo"], ...dates,
-      location, sourceURL: url.href, organizer });
+      location, sourceURL: url.href, organizer, ...(eventFacts.length ? { facts: eventFacts } : {}) });
   }
   return items;
 }

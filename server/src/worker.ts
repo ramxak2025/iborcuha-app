@@ -21,7 +21,7 @@ const calendar = (async () => {
     } catch {
       if (!stop.signal.aborted) process.stderr.write("tournaments=database unavailable\n");
     }
-    await pause(5 * 60_000, undefined, { signal: stop.signal }).catch(() => undefined);
+    await pause(30_000, undefined, { signal: stop.signal }).catch(() => undefined);
   }
 })();
 let cleanedAt = 0;

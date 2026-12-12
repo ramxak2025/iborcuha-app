@@ -3,11 +3,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
-import { passwordHash } from "../src/crypto.js";
+import { digest, passwordHash } from "../src/crypto.js";
 import { createPool, one } from "../src/db.js";
 import { migrate } from "../src/migrations.js";
 import { createTournamentPageReader, TournamentFetchError } from "../src/tournament-fetch.js";
-import { parseACBJJPage, parseShakaPage } from "../src/tournament-promoters.js";
+import { parseACBJJPage, parseShakaDetail, parseShakaPage } from "../src/tournament-promoters.js";
+import { refreshShakaDetail, shakaPageReader } from "../src/tournament-shaka.js";
 import { tournamentSources } from "../src/tournament-sources.js";
 import type { TournamentCandidate, TournamentPage, TournamentSource } from "../src/tournament-types.js";
 import { synchronizeTournaments } from "../src/tournaments.js";
@@ -30,6 +31,11 @@ test("ACBJJ imports the two athlete events and skips the ticket show", () => {
     ["36388", "2026-12-11", "2026-12-14", ["bjj"]], ["36389", "2026-12-13", "2026-12-15", ["bjj"]],
   ]);
   assert.ok(items.every(item => item.location === "Dubai, Hamdan Sports Complex" && item.sourceURL.startsWith("https://acbjj.com/athletes/")));
+  assert.ok(items.every(item => item.registrationURL === null && item.facts?.some(fact => fact.value === "Gi · No-Gi")));
+  const withRegistration = html.replace("/en/event/36388/schedule", "/en/event/36388/registration")
+    .replace("<p class=\"evt-format\">GI · NO-GI</p>", '<p class="evt-format">GI · NO-GI</p><span class="evt-cta">Register</span>');
+  assert.equal(parseACBJJPage(withRegistration).items[0]?.registrationURL, "https://acbjj.smoothcomp.com/en/event/36388/registration");
+  assert.equal(parseACBJJPage(withRegistration.replace("/en/event/36388/registration", "/en/event/36388/schedule")).items[0]?.registrationURL, null);
   assert.throws(() => parseACBJJPage(html.replace("13–15 DECEMBER 2026", "TBD")), /Incomplete/);
 });
 
@@ -50,6 +56,28 @@ test("Shaka recognizes supported matches, fact fields and explicit cancellations
   ]);
   assert.ok(page.items.every(item => item.location === "г. Омск & область"));
   assert.throws(() => parseShakaPage("<main>Service unavailable</main>"), /Unrecognized/);
+});
+
+const shakaEventDetail = (id: string, title: string) => `<a href="/event/${id}/lang/en">English</a>
+  <main><h1 class="section-title">${title}</h1><div class="single"><div class="widget info"><ul>
+    <li><svg class="s-calendar"></svg>20 Декабря 2090</li><li><svg class="s-user"></svg>Дети и взрослые Gi и No-Gi</li>
+    <li><a href="/reg/${id}"><span class="register_btn">Регистрация на турнир</span></a></li></ul></div>
+    <div class="section-body">Информация<br>Поздняя регистрация до 17 декабря (взнос 4 000 рублей)<br>
+      10:00 — начало соревнований<br>Телефон: +7 999 111-22-33</div></div></main>`;
+
+test("Shaka extracts only public sporting facts and accepts the current official signup link", () => {
+  const event = { sourceKey: "2306", title: "Турнир", startsOn: "2090-12-20" };
+  const html = shakaEventDetail(event.sourceKey, event.title);
+  const detail = parseShakaDetail(html, event);
+  assert.equal(detail.registrationURL, "https://shakasports.com/reg/2306");
+  assert.equal(detail.registrationEndsOn, "2090-12-17");
+  assert.deepEqual(detail.facts, [
+    { label: "Формат", value: "Gi · No-Gi" }, { label: "Участники", value: "Дети и взрослые" },
+    { label: "Регистрация до", value: "17 декабря" }, { label: "Начало соревнований", value: "10:00" },
+  ]);
+  assert.equal(parseShakaDetail(html.replace("Информация<br>", "Регистрация закрыта.<br>"), event).registrationURL, null);
+  assert.equal(parseShakaDetail(html.replace("/reg/2306", "https://outside.invalid/reg/2306"), event).registrationURL, null);
+  assert.throws(() => parseShakaDetail(html, { ...event, startsOn: "2090-12-21" }), /date has changed/);
 });
 
 test("source fetch honors robots and bounds redirects, responses and retries", async () => {
@@ -132,7 +160,8 @@ test("PostgreSQL tournament sync retains the last valid data and serves a filter
     const { yesterday, today } = (await one<{ yesterday: string; today: string }>(db, `SELECT local_day::text AS today,
       (local_day-1)::text AS yesterday FROM (SELECT (now() AT TIME ZONE $1::text)::date AS local_day) d`, [timezone]))!;
     const item: TournamentCandidate = { sourceKey: "fixture-one", title: "Fixtures Open", sports: ["bjj"], startsOn: yesterday,
-      endsOn: today, location: "Москва", sourceURL: "https://acbjj.com/athletes/?event=fixtures&utm_source=ignore", organizer: null };
+      endsOn: today, location: "Москва", sourceURL: "https://acbjj.com/athletes/?event=fixtures&utm_source=ignore", organizer: null,
+      facts: [{ label: "Расписание", value: " 11 декабря — Gi, взрослые \r\n 12 декабря — No-Gi, взрослые  " }] };
     const singleDay = { ...item, sourceKey: "fixture-ended", title: "Already ended", endsOn: null };
     let page: TournamentPage = { items: [item, item, singleDay] };
     let attempts = 0;
@@ -146,6 +175,18 @@ test("PostgreSQL tournament sync retains the last valid data and serves a filter
     assert.equal(first.items.length, 1);
     assert.equal(first.items[0].endsOn, today);
     assert.equal(first.items[0].sourceURL, "https://acbjj.com/athletes/?event=fixtures");
+    assert.ok(!("facts" in first.items[0]) && !("registrationURL" in first.items[0]));
+    const detailRoute = (id: string) => `${endpoint}/${encodeURIComponent(id)}`;
+    async function readDetail(id: string, access: string | null = tokens[0]!, expected = 200) {
+      const response = await app!.inject({ url: detailRoute(id), headers: access ? { authorization: `Bearer ${access}` } : {} });
+      assert.equal(response.statusCode, expected, response.body);
+      return response.json();
+    }
+    assert.deepEqual(await readDetail(first.items[0].id), { event: first.items[0],
+      facts: [{ label: "Расписание", value: "11 декабря — Gi, взрослые\n12 декабря — No-Gi, взрослые" }], registrationURL: null });
+    await readDetail(first.items[0].id, null, 401);
+    await readDetail("https://acbjj.com/", tokens[0]!, 404);
+    await readDetail(`acbjj:${digest(singleDay.sourceKey)}`, tokens[0]!, 404);
     const status = (result: typeof first) => result.sources.find((value: { id: string }) => value.id === "acbjj");
     assert.equal(status(first).isStale, false);
 
@@ -177,6 +218,41 @@ test("PostgreSQL tournament sync retains the last valid data and serves a filter
     await retry(); page = { items: [], cancelledKeys: [item.sourceKey] };
     await synchronizeTournaments(db, options);
     assert.ok(!(await read()).items.some((value: { id: string }) => value.id === first.items[0].id));
+    await readDetail(first.items[0].id, tokens[0]!, 404);
+
+    const fixture = (sourceKey: string): TournamentCandidate => ({
+      ...item, sourceKey, title: `Турнир ${sourceKey}`, startsOn: "2090-12-20", endsOn: null,
+      sourceURL: `https://shakasports.com/event/${sourceKey}`, facts: [{ label: "Формат", value: "Gi" }],
+    });
+    await db.query("UPDATE tournament_sources SET next_attempt_at=now() WHERE id='shaka'");
+    await synchronizeTournaments(db, { ...options, sources: [{ ...mirror, linkHosts: ["shakasports.com"],
+      load: async () => ({ items: [fixture("1765"), fixture("2306")] }) }] });
+    const id = `shaka:${digest("2306")}`;
+    assert.deepEqual((await readDetail(id, tokens[1]!)).facts, [{ label: "Формат", value: "Gi" }]);
+    assert.ok((await one(db, "SELECT detail_priority_at FROM tournaments WHERE id=$1", [id]))?.detail_priority_at);
+    await refreshShakaDetail(db, async url => {
+      assert.equal(url, "https://shakasports.com/event/2306");
+      return shakaEventDetail("2306", "Турнир 2306");
+    }, today, options.signal);
+    const enriched = await readDetail(id);
+    assert.equal(enriched.registrationURL, "https://shakasports.com/reg/2306");
+    assert.ok(enriched.facts.some((fact: { value: string }) => fact.value === "Gi · No-Gi"));
+    await db.query("UPDATE tournaments SET detail_registration_ends_on=$2 WHERE id=$1", [id, yesterday]);
+    assert.equal((await readDetail(id)).registrationURL, null);
+    await db.query("UPDATE tournament_sources SET last_attempt_failed=true WHERE id='shaka'");
+    assert.deepEqual((await readDetail(id)).facts, enriched.facts);
+
+    await db.query("UPDATE tournament_origin_requests SET next_request_at=now() WHERE origin='https://shakasports.com'");
+    const calls: string[] = [];
+    const shakaRequest: typeof fetch = async target => {
+      calls.push(String(target));
+      return new Response("User-agent: *\nCrawl-delay: 60\n");
+    };
+    const readShaka = () => shakaPageReader("https://shakasports.com/bjj", db, AbortSignal.timeout(500), shakaRequest);
+    await assert.rejects(readShaka()("https://shakasports.com/bjj"));
+    assert.deepEqual(calls, ["https://shakasports.com/robots.txt"]);
+    await assert.rejects(readShaka()("https://shakasports.com/event/2306"));
+    assert.deepEqual(calls, ["https://shakasports.com/robots.txt"], "the detail reader shares the calendar reader's origin cooldown");
   } finally {
     await app?.close();
     await db.end();
