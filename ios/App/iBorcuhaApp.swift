@@ -29,21 +29,30 @@ enum TrainingAppearance: String, CaseIterable, Identifiable {
 struct iBorcuhaApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = AppModel()
     @State private var timerAccountID: String?
     @AppStorage(TrainingAppearance.key) private var appearance = TrainingAppearance.system
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let account = model.account {
+            ZStack {
+                switch model.sessionState {
+                case .authenticated(let account):
                     authenticatedContent(accountID: account.id)
                         .id(account.id)
-                } else {
-                    AuthenticationScreen()
+                        .transition(.identity)
+                case .signedOut:
+                    AuthenticationScreen().transition(.identity)
+                case .starting, .restoring, .retryRequired:
+                    MatoriSessionOpeningView(error: recoveryMessage,
+                                            retry: { Task { await model.restore() } },
+                                            signIn: { model.beginAuthenticationInteraction() })
+                        .zIndex(1).transition(.opacity)
                 }
             }
-            .preferredColorScheme(appearance.colorScheme)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isOpening)
+            .preferredColorScheme(isOpening ? nil : appearance.colorScheme)
             .environment(model)
             .environment(model.roundTimer)
             .onChange(of: model.account?.id) { _, accountID in
@@ -54,6 +63,7 @@ struct iBorcuhaApp: App {
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 model.roundTimer.setSceneActive(phase == .active)
+                if phase == .active { Task { await model.restoreOnLaunch() } }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                 model.roundTimer.wallClockDidChange()
@@ -67,6 +77,18 @@ struct iBorcuhaApp: App {
             }
             .onOpenURL { url in model.open(url) }
         }
+    }
+
+    private var isOpening: Bool {
+        switch model.sessionState {
+        case .starting, .restoring, .retryRequired: true
+        case .signedOut, .authenticated: false
+        }
+    }
+
+    private var recoveryMessage: String? {
+        if case .retryRequired(let reason) = model.sessionState { return reason }
+        return nil
     }
 
     private func authenticatedContent(accountID: String) -> some View {
@@ -161,35 +183,47 @@ enum ServicePage: String, CaseIterable {
 
 @MainActor @Observable
 final class AppModel {
+    enum SessionState: Equatable {
+        case starting
+        case restoring
+        case signedOut
+        case authenticated(Account)
+        case retryRequired(String)
+
+        fileprivate var account: Account? {
+            guard case .authenticated(let account) = self else { return nil }
+            return account
+        }
+    }
+
     let client: BorcuhaClient?
     private let apiURL: URL?
     @ObservationIgnored private var sessionObserver: Task<Void, Never>?
     @ObservationIgnored private var authenticationRevision = UUID()
-    @ObservationIgnored private var launchRestorationAttempted = false
-    @ObservationIgnored private var authenticationInteractionStarted = false
     @ObservationIgnored private var restoration: (id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private var signingIn: (attempt: BorcuhaClient.LoginAttempt, task: Task<Account, Error>)?
     let roundTimer: RoundTimerController
     private(set) var activityHealth: ActivityHealthController?
-    private(set) var account: Account? {
+    private(set) var sessionState: SessionState = .starting {
         didSet {
             if let account, let apiURL {
                 roundTimer.authenticate(origin: apiURL, id: account.id)
-            } else if oldValue != nil {
+            } else if oldValue.account != nil {
                 roundTimer.signOut()
             }
-            if oldValue?.id != account?.id { updateActivityHealthOwner() }
+            if oldValue.account?.id != account?.id { updateActivityHealthOwner() }
         }
     }
-    var role: Role = .athlete {
+    var account: Account? { sessionState.account }
+    private(set) var role: Role = .athlete {
         didSet {
             if oldValue != role { updateActivityHealthOwner() }
         }
     }
-    private var sessionRestorationError: String?
     var restoreError: String? {
         if client == nil { return readableError(AppIssue.configuration) }
-        return sessionRestorationError
+        if case .retryRequired(let message) = sessionState { return message }
+        return nil
     }
     var authLink: AuthLink?
     var authNotice: String?
@@ -234,18 +268,27 @@ final class AppModel {
     }
 
     func restoreOnLaunch() async {
-        guard !launchRestorationAttempted else { return }
-        launchRestorationAttempted = true
-        await restore()
+        switch sessionState {
+        case .starting, .restoring: await restore()
+        case .signedOut, .authenticated, .retryRequired: break
+        }
     }
 
     func restore() async {
-        guard account == nil, !authenticationInteractionStarted, let client else { return }
         if let restoration {
             await restoration.task.value
             return
         }
+        switch sessionState {
+        case .starting, .retryRequired: break
+        case .restoring, .signedOut, .authenticated: return
+        }
+        guard let client else {
+            sessionState = .signedOut
+            return
+        }
 
+        sessionState = .restoring
         let id = UUID()
         let revision = authenticationRevision
         let task = Task { [weak self] in
@@ -258,28 +301,38 @@ final class AppModel {
 
     private func performRestoration(client: BorcuhaClient, id: UUID, revision: UUID) async {
         defer { if restoration?.id == id { restoration = nil } }
-        sessionRestorationError = nil
         do {
             let restored = try await client.restoreSession()
-            guard isCurrentRestoration(id: id, revision: revision), let restored else { return }
-            didAuthenticate(restored)
+            guard isCurrentRestoration(id: id, revision: revision) else { return }
+            if let restored {
+                didAuthenticate(restored)
+            } else {
+                sessionState = .signedOut
+            }
         } catch {
             guard isCurrentRestoration(id: id, revision: revision) else { return }
-            sessionRestorationError = readableError(error)
+            sessionState = .retryRequired(readableError(error))
         }
     }
 
     private func isCurrentRestoration(id: UUID, revision: UUID) -> Bool {
-        !Task.isCancelled && restoration?.id == id && authenticationRevision == revision && account == nil
+        !Task.isCancelled && restoration?.id == id && authenticationRevision == revision
     }
 
     func beginAuthenticationInteraction() {
-        guard account == nil, !authenticationInteractionStarted else { return }
-        authenticationInteractionStarted = true
+        switch sessionState {
+        case .starting, .restoring, .retryRequired:
+            cancelRestoration()
+            sessionState = .signedOut
+        case .signedOut, .authenticated:
+            break
+        }
+    }
+
+    private func cancelRestoration() {
         authenticationRevision = UUID()
         restoration?.task.cancel()
         restoration = nil
-        sessionRestorationError = nil
     }
 
     func pendingRegistration() async throws -> PendingRegistration? {
@@ -316,9 +369,13 @@ final class AppModel {
     private func didAuthenticate(_ account: Account) {
         authenticationRevision = UUID()
         let saved = UserDefaults.standard.string(forKey: roleKey(account.id)).flatMap(Role.init(rawValue:))
-        role = account.isCoach ? (saved ?? account.preferredRole) : .athlete
-        self.account = account
-        if pendingInvitation != nil { selectRole(.athlete) }
+        if pendingInvitation != nil {
+            role = .athlete
+            UserDefaults.standard.set(Role.athlete.rawValue, forKey: roleKey(account.id))
+        } else {
+            role = account.isCoach ? (saved ?? account.preferredRole) : .athlete
+        }
+        sessionState = .authenticated(account)
         Task {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             if self.account?.id == account.id && settings.authorizationStatus == .authorized {
@@ -340,7 +397,7 @@ final class AppModel {
         guard revision == authenticationRevision, account?.id == ownerID, updated.id == ownerID else {
             throw BorcuhaError.sessionChanged
         }
-        account = updated
+        sessionState = .authenticated(updated)
     }
 
     func signOut(deletingLocalData: Bool = false) async {
@@ -359,15 +416,11 @@ final class AppModel {
     }
 
     private func clearLocalAccount(deletingLocalData: Bool) {
-        authenticationRevision = UUID()
-        authenticationInteractionStarted = true
-        restoration?.task.cancel()
-        restoration = nil
+        cancelRestoration()
         _ = interruptLogin()
-        sessionRestorationError = nil
         let deletedOwnerID = deletingLocalData ? account?.id : nil
         if deletingLocalData { roundTimer.deleteAuthenticatedConfiguration() }
-        account = nil
+        sessionState = .signedOut
         if let deletedOwnerID { ActivityHealthController.forget(ownerID: deletedOwnerID) }
         role = .athlete
         pendingInvitation = nil

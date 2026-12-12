@@ -213,22 +213,61 @@ struct ClientTests {
         #expect(await offlineTransport.refreshCount == 2)
     }
 
+    @Test(arguments: [401, 403])
+    func upstreamDenialWithoutSessionErrorDoesNotDiscardSavedCredential(status: Int) async throws {
+        let (client, transport, store) = try makeClient()
+        store.save("saved-token", accountID: "previous-owner")
+        await transport.setRefreshGatewayStatus(status)
+
+        await #expect(throws: BorcuhaError.server(
+            status: status, code: "http_\(status)", message: "Сервер не смог выполнить запрос. Повторите попытку."
+        )) {
+            try await client.restoreSession()
+        }
+        #expect(store.read() == "saved-token")
+        #expect(store.accountID == "previous-owner")
+        #expect(await client.currentSessionInvalidation == nil)
+
+        await transport.setRefreshGatewayStatus(nil)
+        #expect(try await client.restoreSession()?.id == "athlete")
+        #expect(await transport.refreshCount == 2)
+    }
+
+    @Test
+    func lockedCredentialsCanBeRestoredAfterUnlockWithoutAnEarlierRequest() async throws {
+        let url = try #require(URL(string: "https://example.test/api/v1"))
+        let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
+        let store = UnavailableTokenStore()
+        try store.save("saved-token", accountID: "athlete")
+        store.readsUnavailable.withLock { $0 = true }
+        let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: store)
+
+        await #expect(throws: BorcuhaError.credentialsUnavailable) { try await client.restoreSession() }
+        #expect(await transport.refreshCount == 0)
+        #expect(await client.currentSessionInvalidation == nil)
+
+        store.readsUnavailable.withLock { $0 = false }
+        #expect(try store.read() == "saved-token")
+        #expect(try await client.restoreSession()?.id == "athlete")
+        #expect(await transport.refreshCount == 1)
+    }
+
     @Test
     func retryPersistsAlreadyRotatedCredentialsAfterKeychainWriteFailure() async throws {
         let url = try #require(URL(string: "https://example.test/api/v1"))
         let transport = MockTransport(staleRequests: 1, rejectRefresh: false, rejectLogin: false, holdRefresh: false)
-        let store = UnavailableWritesTokenStore()
+        let store = UnavailableTokenStore()
         try store.save("saved-token", accountID: "athlete")
         store.writesUnavailable.withLock { $0 = true }
         let client = BorcuhaClient(baseURL: url, transport: transport, tokenStore: store)
 
         await #expect(throws: BorcuhaError.credentialsUnavailable) { try await client.restoreSession() }
-        #expect(store.read() == "saved-token")
+        #expect(try store.read() == "saved-token")
         #expect(await client.currentSessionInvalidation == nil)
 
         store.writesUnavailable.withLock { $0 = false }
         #expect(try await client.restoreSession()?.id == "athlete")
-        #expect(store.read() == "refresh-2")
+        #expect(try store.read() == "refresh-2")
         #expect(await transport.refreshCount == 1)
     }
 
@@ -437,11 +476,15 @@ private final class MemoryTokenStore: RefreshTokenStore {
     func clear() { storage.withLock { $0 = nil } }
 }
 
-private final class UnavailableWritesTokenStore: RefreshTokenStore {
+private final class UnavailableTokenStore: RefreshTokenStore {
+    let readsUnavailable = OSAllocatedUnfairLock(initialState: false)
     let writesUnavailable = OSAllocatedUnfairLock(initialState: false)
     private let store = MemoryTokenStore()
 
-    func read() -> String? { store.read() }
+    func read() throws -> String? {
+        guard !readsUnavailable.withLock({ $0 }) else { throw BorcuhaError.credentialsUnavailable }
+        return store.read()
+    }
     func save(_ token: String) throws { try save(token, accountID: "") }
     func clear() { store.clear() }
 
@@ -458,6 +501,7 @@ private actor MockTransport: BorcuhaTransport {
     private let holdRefresh: Bool
     private let holdLogin: Bool
     private var offlineRefresh: Bool
+    private var refreshGatewayStatus: Int?
     private var staleCount = 0
     private var staleWaiters: [CheckedContinuation<Void, Never>] = []
     private var refreshWaiter: CheckedContinuation<Void, Never>?
@@ -480,6 +524,8 @@ private actor MockTransport: BorcuhaTransport {
         self.offlineRefresh = offlineRefresh
         self.holdLogin = holdLogin
     }
+
+    func setRefreshGatewayStatus(_ status: Int?) { refreshGatewayStatus = status }
 
     func waitForRefresh() async {
         guard refreshCount == 0 else { return }
@@ -555,6 +601,7 @@ private actor MockTransport: BorcuhaTransport {
             refreshWaiter?.resume()
             refreshWaiter = nil
             if holdRefresh { await withCheckedContinuation { releaseWaiter = $0 } }
+            if let refreshGatewayStatus { return try response(url, code: refreshGatewayStatus, body: "") }
             if rejectRefresh { return try unauthorized(url) }
             if offlineRefresh { throw URLError(.notConnectedToInternet) }
             return try response(url, body: session(2))
@@ -634,7 +681,7 @@ private actor MockTransport: BorcuhaTransport {
     }
 
     private func unauthorized(_ url: URL) throws -> (Data, URLResponse) {
-        try response(url, code: 401, body: #"{"error":{"code":"unauthorized","message":"Войдите снова."}}"#)
+        try response(url, code: 401, body: #"{"error":{"code":"UNAUTHORIZED","message":"Войдите снова."}}"#)
     }
 
     private func response(_ url: URL, code: Int = 200, body: String) throws -> (Data, URLResponse) {

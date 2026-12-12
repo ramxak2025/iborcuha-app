@@ -14,7 +14,7 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "12"
+    CURRENT_PROJECT_VERSION: "13"
 targets:
   iBorcuha:
     type: application
@@ -48,6 +48,18 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: ru.iborcuha.app.core-tests
+  iBorcuhaAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AppTests
+    dependencies:
+      - target: iBorcuha
+      - package: BorcuhaCore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: ru.iborcuha.app.app-tests
 schemes:
   iBorcuha:
     build:
@@ -56,6 +68,7 @@ schemes:
     test:
       targets:
         - BorcuhaCoreTests
+        - iBorcuhaAppTests
     run:
       config: Debug
     archive:

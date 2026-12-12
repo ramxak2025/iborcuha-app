@@ -1,132 +1,134 @@
 import BorcuhaCore
 import SwiftUI
 
-struct TournamentEventCard: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .body) private var stampWidth: CGFloat = 88
-    @State private var poster = TournamentPosterPreview()
-    let event: TournamentEvent
-    private var asset: TournamentPosterAsset? { TournamentPosterAsset(event) }
+private let tournamentBannerRatio: CGFloat = 2.95
 
-    private var sports: String {
-        event.sports.map(CompetitionDates.sport).joined(separator: " · ")
-    }
+/// The ACBJJ World Open artwork is a wide banner. Its space comes from the card width,
+/// so receiving a thumbnail never changes the proposed size of the card or its neighbours.
+private struct TournamentArtworkSlot<Content: View>: View {
+    var ratio: CGFloat = tournamentBannerRatio
+    var maximumHeight: CGFloat = 162
+    @ViewBuilder let content: Content
 
     var body: some View {
-        Group {
-            if let image = poster.image(for: asset) { posterCard(image) }
-            else { dateCard }
+        Color.clear
+            .aspectRatio(ratio, contentMode: .fit)
+            .frame(maxWidth: ratio * maximumHeight)
+            .frame(maxWidth: .infinity)
+            .overlay { content }
+            .clipped()
+    }
+}
+
+/// SwiftUI rounds individual strings and SF Symbols to the pixel grid. Measure each row
+/// with the same font sample, then place the real content into that space.
+private struct TournamentTextSlot<Content: View>: View {
+    let font: Font
+    let lines: Int
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Text(verbatim: "Аа").font(font).lineLimit(lines, reservesSpace: true)
+            .hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                content.font(font).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
+            }
+    }
+}
+
+struct TournamentEventCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var poster = TournamentPosterPreview()
+    let event: TournamentEvent
+
+    private var asset: TournamentPosterAsset? { TournamentPosterAsset(event) }
+    private var date: String { CompetitionDates.range(from: event.startsOn, to: event.endsOn) }
+    private var sports: String { event.sports.map(CompetitionDates.sport).joined(separator: " · ") }
+    private var dateInBanner: Bool { asset == nil && !typeSize.isAccessibilitySize }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            banner.padding(6)
+            VStack(alignment: .leading, spacing: 6) {
+                metadata
+                TournamentTextSlot(font: TrainingStyle.display(.title3), lines: typeSize.isAccessibilitySize ? 3 : 2) {
+                    Text(verbatim: event.title).foregroundStyle(.primary)
+                }
+                location
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
         .background(TrainingStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .task(id: asset) { await poster.load(asset) }
     }
 
-    @ViewBuilder private func posterCard(_ image: CGImage) -> some View {
-        let portrait = image.height > image.width
-        if portrait && typeSize < .xxLarge {
-            HStack(alignment: .center, spacing: 0) {
-                TournamentPosterArtwork(image: image, maximumHeight: 168)
-                    .frame(width: 124)
-                summary(includesDate: true)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                TournamentPosterArtwork(image: image, maximumHeight: 182)
-                summary(includesDate: true)
-            }
-        }
-    }
-
-    @ViewBuilder private var dateCard: some View {
-        if typeSize >= .xxLarge {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(CompetitionDates.range(from: event.startsOn, to: event.endsOn))
-                    .font(.headline.monospacedDigit()).foregroundStyle(TrainingStyle.posterInk)
-                    .padding(.horizontal, 15).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading).background(TrainingStyle.posterSurface)
-                summary(includesDate: false)
-            }
-        } else {
-            HStack(alignment: .top, spacing: 0) {
-                dateStamp
-                    .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 25)
-                    .frame(width: stampWidth, alignment: .topLeading)
-                summary(includesDate: false)
-            }
-            .background(alignment: .leading) {
-                TrainingStyle.posterSurface.frame(width: stampWidth)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image("BrandRibbon").resizable().renderingMode(.original).scaledToFit()
-                            .frame(width: 32, height: 18).offset(x: 4).accessibilityHidden(true)
-                    }
-                    .clipped()
-            }
-        }
-    }
-
-    @ViewBuilder private var dateStamp: some View {
-        if let first = CompetitionDates.parse(event.startsOn) {
-            let last = event.endsOn.flatMap { CompetitionDates.parse($0) }
-            let spansDays = event.endsOn != nil && event.endsOn != event.startsOn
-            let sameMonth = last.map { CompetitionDates.calendar.isDate(first, equalTo: $0, toGranularity: .month) } ?? false
-            let firstDay = CompetitionDates.calendar.component(.day, from: first)
-            VStack(alignment: .leading, spacing: 1) {
-                if spansDays, sameMonth, let last {
-                    Text(verbatim: "\(firstDay)–\(CompetitionDates.calendar.component(.day, from: last))")
-                        .font(TrainingStyle.display(size: 20, relativeTo: .title3).monospacedDigit())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .allowsTightening(true)
-                        .frame(width: stampWidth - 20, alignment: .leading)
+    private var banner: some View {
+        let image = poster.image(for: asset)
+        return TournamentArtworkSlot {
+            ZStack {
+                TrainingStyle.posterSurface
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable().interpolation(.high).scaledToFit()
+                        .transition(.opacity)
                 } else {
-                    Text(String(firstDay)).font(TrainingStyle.display(.largeTitle).monospacedDigit())
-                }
-                Text(CompetitionDates.shortMonth(first)).font(.subheadline.weight(.medium))
-                if spansDays, !sameMonth, let last {
-                    Text("до \(CompetitionDates.shortDay(last))").font(.caption.weight(.medium)).padding(.top, 3)
+                    HStack(spacing: 12) {
+                        if asset == nil {
+                            Text(verbatim: dateInBanner ? date : event.sourceName)
+                                .font(typeSize.isAccessibilitySize ? .subheadline.weight(.semibold) : TrainingStyle.display(.title2))
+                                .foregroundStyle(TrainingStyle.posterInk).lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                        if !typeSize.isAccessibilitySize {
+                            Image("BrandRibbon").resizable().renderingMode(.original).scaledToFit()
+                                .frame(width: 40, height: 22)
+                        }
+                    }
+                    .padding(.horizontal, 14)
                 }
             }
-            .foregroundStyle(TrainingStyle.posterInk)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: image != nil)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var metadata: some View {
+        let primary = dateInBanner ? event.sourceName : date
+        let primaryFont = Font.subheadline.weight(.semibold).monospacedDigit()
+        let sportFont = Font.caption.weight(.semibold)
+        let primaryLabel = Text(verbatim: primary).font(primaryFont).foregroundStyle(.primary)
+        let sportLabel = Text(verbatim: sports).font(sportFont).foregroundStyle(TrainingStyle.action)
+        if typeSize >= .xxLarge {
+            VStack(alignment: .leading, spacing: 2) {
+                TournamentTextSlot(font: primaryFont, lines: typeSize.isAccessibilitySize ? 2 : 1) { primaryLabel }
+                TournamentTextSlot(font: sportFont, lines: 1) { sportLabel }
+            }
         } else {
-            Text(event.startsOn).font(.subheadline.weight(.semibold)).foregroundStyle(TrainingStyle.posterInk)
+            TournamentTextSlot(font: primaryFont, lines: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) { primaryLabel; sportLabel.layoutPriority(1) }
+            }
         }
     }
 
-    private func summary(includesDate: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if includesDate {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) { dateLabel; sportLabel }.fixedSize(horizontal: true, vertical: false)
-                    VStack(alignment: .leading, spacing: 2) { dateLabel; sportLabel }
-                }
-            } else { sportLabel }
-            Text(event.title)
-                .font(TrainingStyle.display(.title3)).foregroundStyle(.primary)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 3).fixedSize(horizontal: false, vertical: true)
+    private var location: some View {
+        let place = event.location?.optionalValue
+        let text = place ?? (asset == nil ? "" : event.sourceName)
+        return TournamentTextSlot(font: .subheadline, lines: typeSize.isAccessibilitySize ? 2 : 1) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let location = event.location?.optionalValue {
-                    Label(location, systemImage: "mappin")
-                } else if !event.sourceName.isEmpty { Text(event.sourceName) }
+                if place != nil { Image(systemName: "mappin").accessibilityHidden(true) }
+                Text(verbatim: text)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
             }
-            .font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
+            .foregroundStyle(TrainingStyle.secondaryText)
         }
-        .multilineTextAlignment(.leading).padding(14).frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    private var dateLabel: some View {
-        Text(CompetitionDates.range(from: event.startsOn, to: event.endsOn))
-            .font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(.primary)
-    }
-
-    @ViewBuilder private var sportLabel: some View {
-        if !sports.isEmpty { Text(sports).font(.caption.weight(.semibold)).foregroundStyle(TrainingStyle.action) }
-    }
-
 }
 
 struct TournamentCardButtonStyle: ButtonStyle {
@@ -151,7 +153,17 @@ struct TournamentDetailScreen: View {
     @State private var presentedPoster: TournamentPosterPresentation?
     @State private var status = Status.loading
     @State private var generation = UUID()
+    @State private var refreshOnActivation = true
+    @State private var artworkRatio: CGFloat
     let event: TournamentEvent
+
+    init(event: TournamentEvent) {
+        self.event = event
+        let image = TournamentPosterAsset(event)?.cachedThumbnail
+        // A cached poster has a known orientation before the navigation transition starts.
+        // A cold or replaced thumbnail stays inside the viewport chosen on entry.
+        _artworkRatio = State(initialValue: image.map { CGFloat($0.width) / CGFloat($0.height) } ?? tournamentBannerRatio)
+    }
 
     private var current: TournamentEvent { details?.event ?? event }
     private var asset: TournamentPosterAsset? { TournamentPosterAsset(current) }
@@ -179,7 +191,12 @@ struct TournamentDetailScreen: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        .task(id: scenePhase) { if scenePhase == .active { await load() } }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { refreshOnActivation = true; return }
+            guard refreshOnActivation else { return }
+            await load()
+            if !Task.isCancelled { refreshOnActivation = false }
+        }
         .task(id: asset) { await poster.load(asset) }
         .fullScreenCover(item: $presentedPoster) { TournamentPosterViewer(poster: $0) }
         .refreshable { await load() }
@@ -196,18 +213,26 @@ struct TournamentDetailScreen: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                if let image { TournamentPosterArtwork(image: image, maximumHeight: 285) }
+                TournamentArtworkSlot(ratio: artworkRatio, maximumHeight: 285) {
+                    if let image {
+                        Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFit()
+                    } else {
+                        TrainingStyle.posterSurface
+                            .overlay {
+                                if poster.failed {
+                                    Text("Миниатюра не загрузилась").font(.caption)
+                                        .foregroundStyle(TrainingStyle.secondaryText).padding(8)
+                                }
+                            }
+                    }
+                }
+                .padding(6).accessibilityHidden(true)
                 HStack(spacing: 8) {
-                    if image == nil, !poster.failed { ProgressView().accessibilityHidden(true) }
                     Label("Открыть афишу", systemImage: "arrow.up.left.and.arrow.down.right")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(TrainingStyle.action)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 12).frame(minHeight: 44)
-                if image == nil, poster.failed {
-                    Text("Миниатюра не загрузилась. Можно открыть оригинал.")
-                        .font(.caption).foregroundStyle(TrainingStyle.secondaryText).padding([.horizontal, .bottom], 12)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(TrainingStyle.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -271,7 +296,7 @@ struct TournamentDetailScreen: View {
         }
         switch status {
         case .loading:
-            ProgressView(details == nil ? "Загрузка подробностей…" : "Обновление подробностей…").font(.subheadline)
+            ProgressView("Загрузка подробностей…").font(.subheadline)
         case .missing:
             Text("Турнир больше не отображается в актуальном календаре.")
                 .font(.subheadline).foregroundStyle(TrainingStyle.secondaryText)
@@ -308,12 +333,11 @@ struct TournamentDetailScreen: View {
         let token = UUID()
         let role = model.role
         generation = token
-        status = .loading
         do {
             let received = try await model.requireClient().tournamentDetail(id: event.id)
             guard !Task.isCancelled, token == generation, owner == model.account?.id, role == model.role else { return }
             guard received.event.id == event.id else { throw BorcuhaError.invalidResponse }
-            details = received
+            if details != received { details = received }
             status = .available
         } catch {
             guard !Task.isCancelled, token == generation, owner == model.account?.id, role == model.role else { return }

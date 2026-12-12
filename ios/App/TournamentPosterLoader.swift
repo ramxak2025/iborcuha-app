@@ -21,7 +21,12 @@ actor TournamentPosterLoader {
     private static let supportedImageTypes: Set<String> = ["public.jpeg", "public.png", "org.webmproject.webp"]
 
     private let session: URLSession
-    private let decoded = NSCache<NSString, CachedPoster>()
+    private static let decoded = {
+        let cache = NSCache<NSString, CachedPoster>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return OSAllocatedUnfairLock(uncheckedState: cache)
+    }()
 
     private init() {
         let configuration = URLSessionConfiguration.default
@@ -36,21 +41,29 @@ actor TournamentPosterLoader {
         configuration.urlCache = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 24 * 1024 * 1024,
                                           directory: cacheDirectory)
         session = URLSession(configuration: configuration)
-        decoded.countLimit = 48
-        decoded.totalCostLimit = 32 * 1024 * 1024
+    }
+
+    static func cachedImage(for url: URL, variant: TournamentPosterVariant) -> CGImage? {
+        decoded.withLock { cache in
+            let key = "\(variant.rawValue):\(url.absoluteString)" as NSString
+            guard let item = cache.object(forKey: key), item.expiresAt > .now else { return nil }
+            return item.image
+        }
     }
 
     func image(for url: URL, variant: TournamentPosterVariant) async throws -> CGImage {
         guard let asset = Asset(url: url) else { throw PosterError.unsupportedURL }
         try Task.checkCancellation()
-        let key = "\(variant.rawValue):\(url.absoluteString)" as NSString
-        if let cached = decoded.object(forKey: key), cached.expiresAt > .now { return cached.image }
+        if let cached = Self.cachedImage(for: url, variant: variant) { return cached }
 
         let data = try await Self.fetch(url, asset: asset, session: session)
         try Task.checkCancellation()
         let image = try Self.downsample(data, maxPixelSize: variant.maxPixelSize)
         try Task.checkCancellation()
-        decoded.setObject(CachedPoster(image: image), forKey: key, cost: image.bytesPerRow * image.height)
+        Self.decoded.withLock { cache in
+            let key = "\(variant.rawValue):\(url.absoluteString)" as NSString
+            cache.setObject(CachedPoster(image: image), forKey: key, cost: image.bytesPerRow * image.height)
+        }
         return image
     }
 

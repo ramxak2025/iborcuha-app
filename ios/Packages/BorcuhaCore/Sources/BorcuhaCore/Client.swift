@@ -253,8 +253,7 @@ public actor BorcuhaClient {
         case .failure(let error):
             if pendingRefresh?.id == refresh.id {
                 pendingRefresh = nil
-                if let failure = error as? BorcuhaError, case .server(let status, _, _) = failure,
-                   status == 401 || status == 403 {
+                if let failure = error as? BorcuhaError, case .server(401, "UNAUTHORIZED", _) = failure {
                     // The server already rejected this token. Keep the session invalid even
                     // if the device temporarily cannot delete its Keychain entry.
                     try? clearSession(expired: true)

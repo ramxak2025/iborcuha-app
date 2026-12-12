@@ -14,6 +14,7 @@ struct TournamentCalendarScreen: View {
     @State private var selectedSport: String?
     @State private var error: String?
     @State private var generation = UUID()
+    @State private var refreshOnActivation = true
     @State private var showSources = false
 
     private var sports: [String] {
@@ -57,7 +58,12 @@ struct TournamentCalendarScreen: View {
             selectedDay = nil
             if monthEvents.isEmpty { selectUpcomingMonth() }
         }
-        .task(id: scenePhase) { if scenePhase == .active { await load() } }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { refreshOnActivation = true; return }
+            guard refreshOnActivation else { return }
+            await load()
+            if !Task.isCancelled { refreshOnActivation = false }
+        }
         .refreshable { await load() }
     }
 
@@ -84,7 +90,7 @@ struct TournamentCalendarScreen: View {
                 monthButton(-1, title: "Предыдущий месяц", symbol: "chevron.left")
                 monthButton(1, title: "Следующий месяц", symbol: "chevron.right")
             }
-            if !sports.isEmpty || feed?.sources.isEmpty == false { calendarControls }
+            if feed == nil || !sports.isEmpty || feed?.sources.isEmpty == false { calendarControls }
             if !typeSize.isAccessibilitySize {
                 ViewThatFits(in: .horizontal) {
                     dayGrid.frame(minWidth: 308)
@@ -97,9 +103,12 @@ struct TournamentCalendarScreen: View {
     }
 
     private var calendarControls: some View {
+        let awaitingFeed = feed == nil
+        let sources = feed?.sources ?? []
+        let update = awaitingFeed ? "" : updateLabel(sources)
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
-            if !sports.isEmpty {
+            if awaitingFeed || !sports.isEmpty {
                 Menu {
                     Picker("Вид спорта", selection: $selectedSport) {
                         Text("Все виды спорта").tag(String?.none)
@@ -107,7 +116,9 @@ struct TournamentCalendarScreen: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(selectedSport.map(CompetitionDates.sport) ?? "Все виды спорта").multilineTextAlignment(.leading)
+                        Text(selectedSport.map(CompetitionDates.sport) ?? "Все виды спорта")
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1, reservesSpace: true)
                         Image(systemName: "chevron.down").font(.caption.weight(.semibold)).accessibilityHidden(true)
                     }
                 }
@@ -116,19 +127,23 @@ struct TournamentCalendarScreen: View {
                 .accessibilityIdentifier("tournaments.sport")
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-            if let sources = feed?.sources, !sources.isEmpty {
+            if awaitingFeed || !sources.isEmpty {
                 Button { showSources = true } label: {
                     HStack(spacing: 5) {
-                        Text(updateLabel(sources)).multilineTextAlignment(.trailing)
+                        Text(verbatim: update.isEmpty ? " " : update)
+                            .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                            .lineLimit(2, reservesSpace: typeSize >= .xxLarge)
                         Image(systemName: "info.circle").accessibilityHidden(true)
                     }
                     .font(.caption).foregroundStyle(TrainingStyle.secondaryText).frame(minHeight: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("Источники календаря").accessibilityValue(updateLabel(sources))
+                .buttonStyle(.plain).accessibilityLabel("Источники календаря").accessibilityValue(update)
                 .accessibilityIdentifier("tournaments.sources")
             }
         }
         .padding(.horizontal, 4)
+        .opacity(awaitingFeed ? 0 : 1)
+        .disabled(awaitingFeed).allowsHitTesting(!awaitingFeed).accessibilityHidden(awaitingFeed)
     }
 
     private func monthButton(_ change: Int, title: String, symbol: String) -> some View {
@@ -261,18 +276,21 @@ struct TournamentCalendarScreen: View {
     }
 
     private func load() async {
+        guard !Task.isCancelled, let owner = model.account?.id else { return }
+        let role = model.role
         let token = UUID()
         let firstLoad = feed == nil
         generation = token
-        error = nil
         do {
             let response = try await model.requireClient().tournaments()
-            guard !Task.isCancelled, generation == token else { return }
+            guard !Task.isCancelled, generation == token, owner == model.account?.id, role == model.role else { return }
+            error = nil
+            guard response != feed else { return }
             feed = response
             if let selectedSport, !sports.contains(selectedSport) { self.selectedSport = nil }
             if firstLoad { selectUpcomingMonth() }
         } catch {
-            guard !Task.isCancelled, generation == token else { return }
+            guard !Task.isCancelled, generation == token, owner == model.account?.id, role == model.role else { return }
             self.error = readableError(error)
         }
     }

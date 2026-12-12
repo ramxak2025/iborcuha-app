@@ -11,6 +11,12 @@ struct TournamentPosterAsset: Hashable {
         originalURL = original
         thumbnailURL = event.posterThumbnailURL ?? original
     }
+
+    var cachedThumbnail: CGImage? {
+        if let image = TournamentPosterLoader.cachedImage(for: thumbnailURL, variant: .thumbnail) { return image }
+        guard originalURL != thumbnailURL else { return nil }
+        return TournamentPosterLoader.cachedImage(for: originalURL, variant: .thumbnail)
+    }
 }
 
 @MainActor @Observable
@@ -20,7 +26,10 @@ final class TournamentPosterPreview {
     private var request = UUID()
     private(set) var failed = false
 
-    func image(for source: TournamentPosterAsset?) -> CGImage? { source == asset ? image : nil }
+    func image(for source: TournamentPosterAsset?) -> CGImage? {
+        if source == asset, let image { return image }
+        return source?.cachedThumbnail
+    }
 
     private func release() {
         request = UUID()
@@ -35,6 +44,10 @@ final class TournamentPosterPreview {
         release()
         guard let source else { return }
         asset = source
+        if let cached = source.cachedThumbnail {
+            image = cached
+            return
+        }
         let token = request
         do {
             let result: CGImage
@@ -52,21 +65,6 @@ final class TournamentPosterPreview {
             guard !Task.isCancelled, request == token else { return }
             failed = true
         }
-    }
-}
-
-/// The organizer's artwork keeps its published proportions. A small inset keeps the corners of the
-/// original outside the rounded card mask, including dates, logos and venue information near an edge.
-struct TournamentPosterArtwork: View {
-    let image: CGImage
-    let maximumHeight: CGFloat
-
-    var body: some View {
-        Image(decorative: image, scale: 1)
-            .resizable().interpolation(.high).scaledToFit()
-            .frame(maxWidth: .infinity, maxHeight: maximumHeight)
-            .padding(6)
-            .accessibilityHidden(true)
     }
 }
 
@@ -90,21 +88,34 @@ struct TournamentPosterViewer: View {
     let poster: TournamentPosterPresentation
     private var displayed: CGImage? { original ?? poster.thumbnail }
 
+    init(poster: TournamentPosterPresentation) {
+        self.poster = poster
+        _original = State(initialValue: TournamentPosterLoader.cachedImage(for: poster.asset.originalURL, variant: .fullSize))
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let displayed {
                     PosterZoomSurface(image: displayed, title: poster.title, reduceMotion: reduceMotion, controls: zoom)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityIdentifier("tournaments.poster.image")
-                    if original == nil {
-                        if failed {
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 8) { previewNotice; retryButton }
-                                VStack(alignment: .leading, spacing: 0) { previewNotice; retryButton }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("tournaments.poster.image")
+                        .overlay(alignment: .bottom) {
+                            if original == nil {
+                                Group {
+                                    if failed {
+                                        ViewThatFits(in: .horizontal) {
+                                            HStack(spacing: 8) { previewNotice; retryButton }
+                                            VStack(alignment: .leading, spacing: 0) { previewNotice; retryButton }
+                                        }
+                                    } else {
+                                        ProgressView("Загрузка полного изображения…").font(.subheadline)
+                                    }
+                                }
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
                             }
-                            .padding(.horizontal, 12)
-                        } else { ProgressView("Загрузка полного изображения…").font(.subheadline).padding(.vertical, 6) }
-                    }
+                        }
                     controls
                 } else if failed {
                     ContentUnavailableView {
@@ -129,6 +140,7 @@ struct TournamentPosterViewer: View {
         .preferredColorScheme(.dark)
         .tint(TrainingStyle.lightViolet)
         .task(id: attempt) {
+            if attempt == 0, original != nil { return }
             failed = false
             do {
                 var url = poster.asset.originalURL
